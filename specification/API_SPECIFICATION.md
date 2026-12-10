@@ -1,0 +1,726 @@
+# API_SPECIFICATION.md — Спецификация REST API Dormitory Management System
+
+**Версия документа:** 1.0 (ЭТАП 0)
+**Статус:** На согласовании
+**Основание:** `PROJECT_SPECIFICATION.md` v1.0, `ARCHITECTURE.md`, `DATABASE_DESIGN.md`
+**Связанные документы:** `DEVELOPMENT_PLAN.md`, `OPEN_QUESTIONS.md`
+
+> Маршруты оперируют **только** сущностями и полями из `DATABASE_DESIGN.md`. Расхождений с БД не допускается.
+
+---
+
+## 1. Общая информация об API
+
+- Назначение: единственный контракт между Desktop Client (Electron Main от имени Renderer) и NestJS Backend.
+- Транспорт: HTTP/1.1, JSON; файлы — multipart/form-response (бинарный поток) и multipart/form-data (загрузка).
+- Доступ Renderer → API только через IPC-мост Electron Main (`ARCHITECTURE.md` §4.6, §5.3).
+- Аутентификация — JWT; авторизация — роли `ADMIN`, `COMMANDANT`.
+
+## 2. Архитектура REST API
+
+- Ресурсно-ориентированные маршруты, префикс `/api/v1`.
+- Мутации идут через сервисы NestJS с бизнес-проверками; контроллер не содержит логики.
+- Stateless: каждый запрос несёт `Authorization: Bearer <token>`.
+
+## 3. Базовый URL и версионирование
+
+| Режим | Base URL |
+|---|---|
+| Локальный (по умолчанию) | `http://127.0.0.1:3200/api/v1` `[ПРЕДПОЛОЖЕНИЕ: порт 3200 — Q-TECH-04]` |
+| LAN | `http://<IP-сервера>:3200/api/v1` |
+
+- Версия в пути (`v1`); несовместимые изменения — новая версия.
+- `GET /api/v1/health` — без аутентификации (см. §16.19).
+
+## 4. Формат JSON
+
+- Кодировка UTF-8; `Content-Type: application/json; charset=utf-8`.
+- Ключи — camelCase; даты — ISO 8601 (`YYYY-MM-DD` для DATE, RFC 3339 для TIMESTAMPTZ); деньги — строки с двумя знаками после запятой (`"3000.00"`) во избежание ошибок float `[ПРИНЯТО]`.
+- UUID — в нижнем регистре.
+
+## 5. Общие правила именования маршрутов
+
+- Множественное число ресурсов, kebab-case: `/financial-adjustments`.
+- Вложенные ресурсы — только для чтения истории: `/students/:id/accommodations`.
+- Операции-сценарии — отдельные POST: `/accommodations/relocate`, `/charges/generate`.
+- Без глаголов в путях (create/update → POST/PATCH).
+
+## 6. Формат успешных ответов
+
+```json
+{ "data": { "…": "объект или массив" } }
+```
+
+Список с пагинацией:
+
+```json
+{
+  "data": [ { "…": "…" } ],
+  "meta": { "page": 1, "limit": 20, "total": 137, "totalPages": 7 }
+}
+```
+
+Экспорт файла — `200` + `Content-Type` файла (см. §21).
+
+## 7. Формат ошибок
+
+```json
+{
+  "error": {
+    "code": "BUSINESS_RULE_VIOLATION",
+    "message": "Комната не имеет свободных мест",
+    "details": [ { "field": "roomId", "issue": "FULL" } ]
+  }
+}
+```
+
+| code | HTTP | Когда |
+|---|---|---|
+| `VALIDATION_ERROR` | 400 | Не прошла DTO-валидация |
+| `UNAUTHORIZED` | 401 | Нет/истёк/неверен токен |
+| `FORBIDDEN` | 403 | Роль не имеет права |
+| `NOT_FOUND` | 404 | Ресурс не найден |
+| `CONFLICT` | 409 | Уникальность/состояние (двойное заселение, дубль начисления) |
+| `BUSINESS_RULE_VIOLATION` | 422 | Бизнес-проверка (вместимость, архив, закрытый период) |
+| `IDEMPOTENCY_CONFLICT` | 409 | Повторный `Idempotency-Key` с другим телом |
+| `PAYLOAD_TOO_LARGE` | 413 | Превышен лимит файла |
+| `INTERNAL_ERROR` | 500 | Необработанная ошибка (без stack traces клиенту) |
+
+`message` — на русском, без SQL и технических деталей (§13.4 ТЗ).
+
+## 8. HTTP-коды ответов
+
+`200` OK · `201` Created · `204` No Content (редко) · `400` · `401` · `403` · `404` · `409` · `413` · `422` · `500`.
+
+## 9. Аутентификация
+
+- `POST /api/v1/auth/login` → `{ data: { accessToken, expiresIn, user } }`.
+- Далее: заголовок `Authorization: Bearer <accessToken>`.
+- Токен — JWT (sub = userId, role, tokenVersion); срок — Q-TECH-04 (предположение 12 часов).
+- `tokenVersion` пользователя сверяется при проверке токена (отзыв сессий).
+- Refresh-токены не предусмотрены (повторный вход).
+
+## 10. Авторизация и разграничение ролей
+
+| Роль | Кратко |
+|---|---|
+| `ADMIN` | Полный доступ по §5.1 ТЗ |
+| `COMMANDANT` | Повседневные операции по §5.2 ТЗ |
+
+- Проверка — `@Roles(...)` + `RolesGuard` на **каждом** маршруте, кроме `auth/login`, `health`.
+- Скрытие кнопок на Frontend не является защитой (§5 ТЗ).
+- Права по маршрутам — в §16; состав согласован с §5 ТЗ; расхождения — в `OPEN_QUESTIONS.md` (Q-USER-01…03).
+
+## 11. Общие правила валидации DTO
+
+- class-validator; глобальный `ValidationPipe` (whitelist, transform, forbidNonWhitelisted).
+- Неизвестные поля — `400 VALIDATION_ERROR` с `details[]`.
+- Бизнес-проверки — в сервисах (не в DTO): `422 BUSINESS_RULE_VIOLATION`.
+- Клиентская Zod-валидация — только UX.
+
+## 12. Пагинация
+
+Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `meta` (§6).
+Списки в §16 без явного указания — пагинируемые.
+
+## 13. Поиск
+
+- Общий `search` — по релевантным полям ресурса (сервер решает, по каким).
+- Студенты: ФИО, группа, телефон, номер документа, номер комнаты (через связь) `[ТЗ §6.2]`.
+- Регистрозависимость — нечувствительна (ILIKE).
+
+## 14. Фильтрация
+
+- Повторяемые/списковые: `status=ACTIVE,ARCHIVED` (через запятую).
+- Диапазоны дат: `dateFrom`, `dateTo` (ISO date).
+- Идентификаторы: `studentId`, `roomId`, `buildingId`, `dormitoryId`, `type`.
+- Комбинации — AND; пустые значения игнорируются.
+
+## 15. Сортировка
+
+`sort=field:asc|desc` (default для списков — `createdAt:desc` либо специфичный). Белый список полей сортировки на сервере.
+
+---
+
+## 16. Спецификация маршрутов по модулям
+
+Обозначения ролей: **A** = ADMIN, **C** = COMMANDANT.
+
+### 16.1. Auth
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| POST | `/auth/login` | Вход | все (без токена) |
+| GET | `/auth/me` | Текущий пользователь | A, C |
+| POST | `/auth/logout` | Выход (клиентская инвалидация + опц. audit) | A, C |
+| POST | `/auth/change-password` | Смена собственного пароля | A, C |
+
+**POST `/auth/login`**
+- Request DTO: `{ username: string (3–64), password: string (1–128) }`
+- Пример: `{ "username": "admin", "password": "******" }`
+- Успех `200`:
+```json
+{ "data": {
+  "accessToken": "eyJhbGciOi…",
+  "expiresIn": 43200,
+  "user": { "id": "uuid", "username": "admin", "fullName": "…", "role": "ADMIN" }
+} }
+```
+- Ошибки: `400` валидация; `401 UNAUTHORIZED` (неверные учётные данные — единое сообщение); `403 FORBIDDEN` (`isActive=false`).
+- Проверки: bcrypt/argon2 compare; аудит `AUTH_LOGIN` (успех/неуспех без пароля).
+
+**POST `/auth/change-password`**
+- DTO: `{ currentPassword, newPassword (min 8 — предположение Q-SEC-02) }`
+- Ошибки: `401` неверный текущий; `400` правила сложности; инкремент `tokenVersion` (все сессии завершаются).
+
+### 16.2. Users (только ADMIN)
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/users` | Список (пагинация, `search`, `filter[role]`, `filter[isActive]`) | A |
+| POST | `/users` | Создать пользователя | A |
+| GET | `/users/:id` | Карточка | A |
+| PATCH | `/users/:id` | Обновить (fullName, roleId, isActive, password — отдельно) | A |
+| POST | `/users/:id/reset-password` | Админ-сброс пароля | A |
+
+- Create DTO: `{ username, password, fullName?, role: "ADMIN"|"COMMANDANT" }`
+- Пример: `{ "username": "commandant1", "password": "******", "fullName": "Иванов И.И.", "role": "COMMANDANT" }`
+- Успех `201`: `{ "data": { "id": "uuid", "username": "commandant1", "role": "COMMANDANT", "isActive": true, "createdAt": "…" } }` (без hash)
+- Ошибки: `409` username занят; `404` нет роли; `422` нельзя деактивировать последнего активного ADMIN `[ПРЕДПОЛОЖЕНИЕ: Q-USER-04]`.
+- Бизнес: пароль не возвращается никогда; PATCH не принимает `passwordHash`.
+
+### 16.3. Students
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/students` | Список: `search`, `filter[status]`, `filter[living]` (`current\|none`), `filter[buildingId]`, сортировка | A, C |
+| POST | `/students` | Создать | A, C |
+| GET | `/students/:id` | Карточка + текущая комната + сводка финансов | A, C |
+| PATCH | `/students/:id` | Обновить | A, C* |
+| POST | `/students/:id/archive` | Архивировать | A |
+| POST | `/students/:id/restore` | Восстановить | A |
+| DELETE | `/students/:id` | Физическое удаление (условия §10.4 БД) | A |
+| GET | `/students/:id/accommodations` | История проживания | A, C |
+| GET | `/students/:id/charges` | Начисления | A, C |
+| GET | `/students/:id/payments` | Платежи | A, C |
+| GET | `/students/:id/financial-history` | Сводная фин. история + долг | A, C |
+| GET | `/students/:id/documents` | Документы | A, C |
+| POST | `/students/:id/documents` | Загрузить документ (multipart) | A, C* |
+| DELETE | `/students/:id/documents/:docId` | Удалить документ | A |
+
+> \* Поля, редактируемые COMMANDANT, и доступ к документам — **не определены в ТЗ**: до решения Q-USER-01 действует предположение: COMMANDANT редактирует контактные/учебные поля (phone, faculty, specialty, studentGroup, note), **не** ФИО/документы; документы — без изменений. Помечено как `[ВОПРОС]`.
+
+**Create student**
+- DTO: `{ lastName, firstName, middleName?, birthDate?, gender?, phone?, registrationAddress?, educationalInstitution?, faculty?, specialty?, studentGroup?, documentType?, documentNumber?, note? }`
+- Пример:
+```json
+{ "lastName": "Иванов", "firstName": "Иван", "middleName": "Иванович",
+  "birthDate": "2004-05-12", "gender": "MALE", "phone": "+79990001122",
+  "studentGroup": "ИВТ-21" }
+```
+- Успех `201`: `{ "data": { "id": "uuid", "status": "ACTIVE", "createdAt": "…", "…": "…" } }`
+- Ошибки: `400` валидация ФИО/телефона/даты; `409` — не используется (дубли ФИО допустимы).
+- Проверки: ФИО — обязательны; остальное — опционально `[ТЗ §6]`.
+
+**PATCH `/students/:id`**
+- DTO — частичный Create; `status` не меняется (архив — отдельный маршрут).
+- Ошибки: `404`, `403` (COMMANDANT вне белого списка полей → `403 FORBIDDEN` или `422` — `[ПРЕДПОЛОЖЕНИЕ: 403]`).
+
+**DELETE `/students/:id`**
+- Ошибки: `409 CONFLICT` + `details[]` со списком блокирующих зависимостей (accommodations, charges, payments, adjustments, documents, audit); `422` при действующем хранении (Q-OPS-05).
+- Проверки: только при `status=ARCHIVED` `[ПРЕДПОЛОЖЕНИЕ]`; аудит `STUDENT_DELETE` со снимком.
+
+**GET `/students/:id/financial-history`**
+- Query: `dateFrom?`, `dateTo?`
+- Успех:
+```json
+{ "data": {
+  "studentId": "uuid",
+  "totalCharged": "9000.00", "totalPaid": "7000.00",
+  "totalAdjustments": "-0.00", "debt": "2000.00",
+  "items": [ { "kind": "CHARGE", "date": "2026-01-01", "amount": "3000.00", "…": "…" } ]
+} }
+```
+- Долг — по формуле `DATABASE_DESIGN.md` §11.4.
+
+### 16.4. Dormitories
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/dormitories` | Список | A, C |
+| POST | `/dormitories` | Создать | A |
+| GET | `/dormitories/:id` | Карточка | A, C |
+| PATCH | `/dormitories/:id` | Обновить | A |
+
+- DTO: `{ name, address?, description? }`; ошибки: `409` имя занято, `404`.
+- Удаление — не предусмотрено (Q-ROOM-04).
+
+### 16.5. Buildings
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/buildings` | Список: `filter[dormitoryId]`, `filter[status]` | A, C |
+| POST | `/buildings` | Создать | A |
+| GET | `/buildings/:id` | Карточка (этажи — отдельно) | A, C |
+| PATCH | `/buildings/:id` | Обновить | A |
+| GET | `/buildings/:id/occupancy` | Карта занятости: этажи → комнаты с вычисляемой занятостью | A, C |
+
+**GET `/buildings/:id/occupancy`** (визуализация §7.5 ТЗ)
+- Успех:
+```json
+{ "data": {
+  "building": { "id": "uuid", "name": "Корпус №1" },
+  "floors": [ { "floorNumber": 1, "rooms": [
+    { "id": "uuid", "number": "101", "capacity": 4, "occupied": 2,
+      "occupancy": "PARTIALLY_OCCUPIED", "condition": "AVAILABLE" } ] } ]
+} }
+```
+- `occupancy` — вычисляется (не хранится) `[ТЗ §7.4]`.
+
+### 16.6. Floors
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/floors` | Список: `filter[buildingId]` (обязателен) | A, C |
+| POST | `/floors` | Создать | A |
+| PATCH | `/floors/:id` | Обновить | A |
+
+- DTO: `{ buildingId, floorNumber, name?, description? }`; `409` — дубль номера в корпусе.
+
+### 16.7. Rooms
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/rooms` | Список: `filter[floorId]`, `filter[buildingId]`, `filter[condition]`, `filter[occupancy]`, `search` (номер) | A, C |
+| POST | `/rooms` | Создать | A |
+| GET | `/rooms/:id` | Карточка: данные, занятость, проживающие, фото, история заселений | A, C |
+| PATCH | `/rooms/:id` | Обновить (`number`, `capacity`, `roomType`, `condition`, `description`) | A |
+| POST | `/rooms/:id/photos` | Загрузка фото (multipart) | A |
+| PATCH | `/rooms/:id/photos/:photoId` | Сделать главной `{ isMain: true }` | A |
+| DELETE | `/rooms/:id/photos/:photoId` | Удалить фото (ФС + запись) | A |
+
+- Create DTO: `{ floorId, number, capacity, roomType?, description?, condition? }`
+- Пример: `{ "floorId": "uuid", "number": "101", "capacity": 4 }`
+- Успех `201` + объект комнаты (без вычисленной занятости; `occupancy` — в GET :id).
+- Ошибки: `409` номер на этаже; `400` capacity < 1; `422` нельзя выставить «занятость» вручную — поле не принимается в DTO (защита §7.4 ТЗ).
+- PATCH `condition`: только `AVAILABLE|MAINTENANCE|CLOSED` `[D1]`; при `MAINTENANCE/CLOSED` заселение будет отклоняться (§16.8).
+
+**GET `/rooms/:id`**
+```json
+{ "data": {
+  "id": "uuid", "number": "101", "capacity": 4, "condition": "AVAILABLE",
+  "occupancy": "PARTIALLY_OCCUPIED", "occupiedCount": 2,
+  "residents": [ { "studentId": "uuid", "fullName": "Иванов Иван", "checkInDate": "2026-01-10" } ],
+  "photos": [ { "id": "uuid", "url": "storage://room-photos/…", "isMain": true } ],
+  "recentAccommodations": [ { "…": "…" } ],
+  "description": "…"
+} }
+```
+
+### 16.8. Accommodations
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| POST | `/accommodations` | Заселение | A, C |
+| POST | `/accommodations/:id/checkout` | Выселение | A, C |
+| POST | `/accommodations/relocate` | Переселение | A, C |
+| GET | `/accommodations` | Список: `filter[status]`, `filter[studentId]`, `filter[roomId]`, `filter[buildingId]`, `dateFrom/To` (по check-in) | A, C |
+| GET | `/accommodations/:id` | Карточка | A, C |
+
+**POST `/accommodations` (заселение)** — см. также §18.1
+- DTO: `{ studentId, roomId, checkInDate }`
+- Пример: `{ "studentId": "uuid", "roomId": "uuid", "checkInDate": "2026-09-01" }`
+- Успех `201`: `{ "data": { "id": "uuid", "status": "ACTIVE", "checkInDate": "2026-09-01", … } }`
+- Проверки (в порядке) `[ТЗ §8.1]`:
+  1. студент существует → `404`;
+  2. не архивирован → `422 STUDENT_ARCHIVED`;
+  3. нет активного заселения → `409 ALREADY_ACCOMMODATED`;
+  4. комната существует → `404`;
+  5. не CLOSED → `422 ROOM_CLOSED`;
+  6. не MAINTENANCE → `422 ROOM_MAINTENANCE`;
+  7. есть места (транзакция + `FOR UPDATE`) → `422 ROOM_FULL`;
+  8. дата корректна (не в будущем — `[ПРЕДПОЛОЖЕНИЕ: Q-ACC-01]`, не раньше создания — уточняется) → `400/422`.
+- Аудит: `ACCOMMODATION_CHECK_IN`.
+
+**POST `/accommodations/:id/checkout`**
+- DTO: `{ checkOutDate }`
+- Ошибки: `404`; `422` уже выселен/запись не ACTIVE; `400` `checkOutDate < checkInDate`.
+- Проверки: запись ACTIVE; дата ≥ checkInDate; пересчёт занятости (вычисляется автоматически).
+- Аудит: `ACCOMMODATION_CHECK_OUT`. Физического удаления нет `[ТЗ §8.2]`.
+
+**POST `/accommodations/relocate`** — §18.3
+- DTO: `{ studentId, newRoomId, date }`
+- Одна транзакция: checkout старой + check-in новой (все проверки заселения) `[ТЗ §8.3]`.
+- Ошибки: как у заселения; `422` нет активного проживания у студента.
+
+### 16.9. Tariffs
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/tariffs` | Список: `filter[status]`, `filter[activeOn]` (дата) | A, C |
+| POST | `/tariffs` | Создать | A |
+| GET | `/tariffs/:id` | Карточка | A, C |
+| PATCH | `/tariffs/:id` | Обновить → **создаёт новую версию** (закрывает validTo старой) §18.6 | A |
+
+- DTO: `{ name, amount, periodType?, validFrom, validTo?, description? }`
+- Пример: `{ "name": "Базовый месячный", "amount": "3000.00", "validFrom": "2026-01-01" }`
+- Ошибки: `400` amount ≤ 0; `400` validTo ≤ validFrom; `409` пересечение периодов `[ПРЕДПОЛОЖЕНИЕ: Q-FIN-12]`.
+- Изменение не переписывает начисления `[ТЗ §9.1]`.
+
+### 16.10. Charges
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/charges` | Список: `filter[studentId]`, `filter[type]`, `filter[periodStart]`, `dateFrom/To`, `filter[paymentStatus]` (`open\|paid\|partial` — вычисл.) | A, C |
+| POST | `/charges` | Ручное начисление | A |
+| GET | `/charges/:id` | Карточка + аллокации | A, C |
+| POST | `/charges/generate` | Авто-начисление за период §18.4 | A |
+
+**POST `/charges`**
+- DTO: `{ studentId, amount, periodStart, periodEnd, reason, tariffId? }`
+- Ошибки: `422` студент архивирован; `422` период закрыт (Q-FIN-01); `400` сумма/период; `409` — только для дублей AUTO (здесь не используется).
+- Идемпотентность: `Idempotency-Key` обязателен (§19).
+- Аудит: `CHARGE_CREATE`.
+
+**POST `/charges/generate`**
+- DTO: `{ year, month }` (или `periodStart/periodEnd`)
+- Успех `200`:
+```json
+{ "data": { "period": "2026-09", "created": 42, "skipped": 3, "chargeIds": ["…"] } }
+```
+- Проверки: только `ADMIN`; период OPEN; студенты с активным проживанием в периоде; тариф по §11.5 БД (алгоритм — Q-FIN-04); частичный UNIQUE → `skipped` при дублях (идемпотентный повтор) `[ТЗ §9.2]`.
+- Ошибки: `422 PERIOD_CLOSED`; `422 NO_TARIFF_APPLICABLE` (если нет тарифа); `409` при `Idempotency-Key` конфликте.
+
+### 16.11. Payments
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/payments` | Список: `filter[studentId]`, `dateFrom/To`, `filter[method]`, `filter[status]` | A, C |
+| POST | `/payments` | Регистрация платежа (в т.ч. частичного) §18.5 | A, C |
+| GET | `/payments/:id` | Карточка + аллокации | A, C |
+| POST | `/payments/:id/cancel` | Отмена ошибочного платежа (компенсация) | A |
+
+**POST `/payments`**
+- DTO: `{ studentId, amount, paymentDate, paymentMethod, relatedPeriodStart?, description?, allocations?: [{ chargeId, amount }] }`
+- Пример (частичная оплата):
+```json
+{ "studentId": "uuid", "amount": "2000.00", "paymentDate": "2026-09-10",
+  "paymentMethod": "CASH", "relatedPeriodStart": "2026-09-01" }
+```
+- Успех `201`: `{ "data": { "id": "uuid", "status": "POSTED", "amount": "2000.00", "allocations": [ { "chargeId": "uuid", "amount": "2000.00" } ] } }`
+- Проверки: студент существует/не архивирован `[ПРЕДПОЛОЖЕНИЕ: Q-STU-08]`; amount > 0; период не закрыт (для привязки); аллокация ≤ amount и ≤ остатка начисления; FIFO при авто-аллокации (если `allocations` не передан) — Q-FIN-03.
+- Идемпотентность: `Idempotency-Key` обязателен.
+- Ошибки: `400`, `404`, `422` (закрытый период, превышение остатка), `409 IDEMPOTENCY_CONFLICT`.
+- COMMANDANT: доступ по ТЗ §5.2 «Регистрация платежей» `[ТЗ]`.
+- Аудит: `PAYMENT_REGISTER`.
+
+**POST `/payments/:id/cancel`**
+- DTO: `{ reason }`
+- Транзакция: INSERT `FinancialAdjustment(type=PAYMENT_CANCELLATION, paymentId, amount=payment.amount)` + UPDATE `Payment.status=REVERSED` `[ПРИНЯТО §11.3 БД]`.
+- Только A `[ТЗ §5.2: C нет удаления финансовых операций]`; ошибки: `404`, `422` уже отменён, `422` период закрыт.
+- Аудит: `PAYMENT_CANCEL`.
+
+### 16.12. Financial Adjustments
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/financial-adjustments` | Список: `filter[studentId]`, `filter[type]`, `dateFrom/To` | A |
+| POST | `/financial-adjustments` | Создать корректировку §18.6 | A |
+| GET | `/financial-adjustments/:id` | Карточка | A |
+
+- DTO: `{ studentId, type, amount, chargeId?, paymentId?, reason, adjustmentDate }`
+- Типы: `CHARGE_CORRECTION | PAYMENT_CANCELLATION | REFUND | WRITE_OFF | PAYMENT_REALLOCATION` (набор — Q-FIN-10).
+- Проверки: ссылки согласованы с типом (`CHARGE_CORRECTION` → chargeId обязателен); сумма > 0; период не закрыт; операции неизменяемы (PATCH/DELETE нет).
+- Идемпотентность: `Idempotency-Key` обязателен. Аудит: `ADJUSTMENT_CREATE`.
+
+### 16.13. Finance Periods
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/finance-periods` | Список периодов | A, C |
+| POST | `/finance-periods/:year/:month/close` | Закрыть период | A |
+| POST | `/finance-periods/:year/:month/reopen` | Открыть повторно | A |
+
+- Ошибки: `404` периода нет (при close — создаётся/или 404 — [ПРЕДПОЛОЖЕНИЕ: создаётся автоматически]); `422` уже закрыт/открыт; при закрытии — запрет последующих начислений/платежей/корректировок в периоде (проверка в §16.10–12).
+- Модель — Q-FIN-01; без согласования маршрут может быть отложен (см. `DEVELOPMENT_PLAN.md`, Этап 7).
+
+### 16.14. Dashboard
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/dashboard/summary` | Карточки §11 ТЗ | A, C |
+| GET | `/dashboard/charts` | Графики: `chart=checkins\|occupancy\|payments\|chargesVsPayments`, `dateFrom/To` | A, C |
+| GET | `/dashboard/recent` | Последние заселения/выселения/платежи/админ-операции (limit) | A, C |
+
+**GET `/dashboard/summary`**
+```json
+{ "data": {
+  "totalStudents": 412, "currentResidents": 356,
+  "freeBeds": 44, "occupiedRooms": 87, "freeRooms": 12,
+  "debtorsCount": 51, "totalDebt": "154000.00"
+} }
+```
+- Все значения — агрегаты Backend, без демо-чисел `[ТЗ §11]`.
+
+### 16.15. Reports
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/reports/students` | Общий список / проживающие / архивные / по группам: `type`, фильтры | A, C* |
+| GET | `/reports/rooms` | Комнаты, занятость, свободные места, состояние корпусов | A, C* |
+| GET | `/reports/accommodations` | Заселения/выселения/переселения за период | A, C* |
+| GET | `/reports/finance` | Начисления/платежи/задолженности/сводный за период | A |
+| GET | `/reports/:scope/export` | Экспорт: `format=pdf\|xlsx` + те же фильтры, что у предпросмотра (§16.15, §18.8) | A, C* |
+
+> \* Набор отчётов COMMANDANT **не задан в ТЗ** — до Q-USER-02 предположение: C доступны `students` (общий/проживающие), `rooms`, `accommodations`; `finance` — только A.
+
+- Query общие: `type?`, `dateFrom?`, `dateTo?`, `buildingId?`, `status?`, `groupId?`, `sort?` — фильтры сохраняются в экспорте `[ТЗ §10.1]`.
+- Успех: `200 { "data": { "columns": [...], "rows": [...] } }` (для предпросмотра) или файл при `export`.
+- Ошибки: `403` для недоступного отчёта; `400` неверный `type`.
+
+### 16.16. Audit Logs
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/audit-logs` | Список: `filter[action]`, `filter[entityType]`, `filter[entityId]`, `filter[userId]`, `dateFrom/To`, пагинация | A |
+
+- Только чтение: POST/PATCH/DELETE **отсутствуют** `[ТЗ §12, ПРИНЯТО D6]`.
+- Успех: элементы `{ id, user: {id, username}, action, entityType, entityId, timestamp, previousValues, newValues, description }` (без секретов).
+
+### 16.17. Backups
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/backups` | Список метаданных | A |
+| POST | `/backups` | Создать ручную копию §18.9 | A |
+| GET | `/backups/:id` | Детали/статус | A |
+| POST | `/backups/:id/restore` | Восстановление §18.9 | A |
+| DELETE | `/backups/:id` | Удалить копию | A |
+
+- Create: `201` `{ data: { id, status: "RUNNING" } }` → асинхронное завершение → polling GET `:id` до `COMPLETED|FAILED` `[ПРЕДПОЛОЖЕНИЕ: асинхронно; альтернатива — синхронный запрос с длинным таймаутом — Q-BKP-03]`.
+- Restore: только A; требует maintenance-режима; ошибки: `422` идёт операция, `422` копия FAILED, `500` ошибка restore (с `errorMessage` без секретов).
+- Удаление копий — даёт API, но автоудаления нет (Q-BKP-02).
+
+### 16.18. Settings
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/settings` | Все настройки | A |
+| GET | `/settings/:key` | Одна настройка | A |
+| PATCH | `/settings/:key` | Обновить `{ value }` | A |
+
+- Ключи: `finance.partialMonthPolicy`, `backup.schedule`, `backup.retention` и др. (по мере согласования).
+- Ошибки: `404` неизвестный ключ (whitelist); `400` неверный формат value.
+- COMMANDANT: нет доступа `[ТЗ §5.2]`.
+
+### 16.19. Health
+
+| Метод | URL | Роли | Назначение |
+|---|---|---|---|
+| GET | `/health` | без токена | `{ data: { status: "ok", db: "up", version: "…" } }`; `db` — результат Prisma `SELECT 1`; при `db=down` — `503` |
+
+Используется Electron Main для readiness (ARCHITECTURE §5.4).
+
+---
+
+## 17. Сводная таблица маршрутов
+
+| # | Метод | URL | Роли | Модуль |
+|---|---|---|---|---|
+| 1 | GET | `/health` | — | System |
+| 2 | POST | `/auth/login` | — | Auth |
+| 3 | GET | `/auth/me` | A, C | Auth |
+| 4 | POST | `/auth/logout` | A, C | Auth |
+| 5 | POST | `/auth/change-password` | A, C | Auth |
+| 6 | GET | `/users` | A | Users |
+| 7 | POST | `/users` | A | Users |
+| 8 | GET | `/users/:id` | A | Users |
+| 9 | PATCH | `/users/:id` | A | Users |
+| 10 | POST | `/users/:id/reset-password` | A | Users |
+| 11 | GET | `/students` | A, C | Students |
+| 12 | POST | `/students` | A, C | Students |
+| 13 | GET | `/students/:id` | A, C | Students |
+| 14 | PATCH | `/students/:id` | A, C* | Students |
+| 15 | POST | `/students/:id/archive` | A | Students |
+| 16 | POST | `/students/:id/restore` | A | Students |
+| 17 | DELETE | `/students/:id` | A | Students |
+| 18 | GET | `/students/:id/accommodations` | A, C | Students |
+| 19 | GET | `/students/:id/charges` | A, C | Students |
+| 20 | GET | `/students/:id/payments` | A, C | Students |
+| 21 | GET | `/students/:id/financial-history` | A, C | Students |
+| 22 | GET | `/students/:id/documents` | A, C | Students |
+| 23 | POST | `/students/:id/documents` | A, C* | Students |
+| 24 | DELETE | `/students/:id/documents/:docId` | A | Students |
+| 25 | GET | `/dormitories` | A, C | Dormitories |
+| 26 | POST | `/dormitories` | A | Dormitories |
+| 27 | GET | `/dormitories/:id` | A, C | Dormitories |
+| 28 | PATCH | `/dormitories/:id` | A | Dormitories |
+| 29 | GET | `/buildings` | A, C | Buildings |
+| 30 | POST | `/buildings` | A | Buildings |
+| 31 | GET | `/buildings/:id` | A, C | Buildings |
+| 32 | PATCH | `/buildings/:id` | A | Buildings |
+| 33 | GET | `/buildings/:id/occupancy` | A, C | Buildings |
+| 34 | GET | `/floors` | A, C | Floors |
+| 35 | POST | `/floors` | A | Floors |
+| 36 | PATCH | `/floors/:id` | A | Floors |
+| 37 | GET | `/rooms` | A, C | Rooms |
+| 38 | POST | `/rooms` | A | Rooms |
+| 39 | GET | `/rooms/:id` | A, C | Rooms |
+| 40 | PATCH | `/rooms/:id` | A | Rooms |
+| 41 | POST | `/rooms/:id/photos` | A | Rooms |
+| 42 | PATCH | `/rooms/:id/photos/:photoId` | A | Rooms |
+| 43 | DELETE | `/rooms/:id/photos/:photoId` | A | Rooms |
+| 44 | POST | `/accommodations` | A, C | Accommodations |
+| 45 | POST | `/accommodations/:id/checkout` | A, C | Accommodations |
+| 46 | POST | `/accommodations/relocate` | A, C | Accommodations |
+| 47 | GET | `/accommodations` | A, C | Accommodations |
+| 48 | GET | `/accommodations/:id` | A, C | Accommodations |
+| 49 | GET | `/tariffs` | A, C | Tariffs |
+| 50 | POST | `/tariffs` | A | Tariffs |
+| 51 | GET | `/tariffs/:id` | A, C | Tariffs |
+| 52 | PATCH | `/tariffs/:id` | A | Tariffs |
+| 53 | GET | `/charges` | A, C | Charges |
+| 54 | POST | `/charges` | A | Charges |
+| 55 | GET | `/charges/:id` | A, C | Charges |
+| 56 | POST | `/charges/generate` | A | Charges |
+| 57 | GET | `/payments` | A, C | Payments |
+| 58 | POST | `/payments` | A, C | Payments |
+| 59 | GET | `/payments/:id` | A, C | Payments |
+| 60 | POST | `/payments/:id/cancel` | A | Payments |
+| 61 | GET | `/financial-adjustments` | A | Fin. Adj. |
+| 62 | POST | `/financial-adjustments` | A | Fin. Adj. |
+| 63 | GET | `/financial-adjustments/:id` | A | Fin. Adj. |
+| 64 | GET | `/finance-periods` | A, C | Fin. Periods |
+| 65 | POST | `/finance-periods/:year/:month/close` | A | Fin. Periods |
+| 66 | POST | `/finance-periods/:year/:month/reopen` | A | Fin. Periods |
+| 67 | GET | `/dashboard/summary` | A, C | Dashboard |
+| 68 | GET | `/dashboard/charts` | A, C | Dashboard |
+| 69 | GET | `/dashboard/recent` | A, C | Dashboard |
+| 70 | GET | `/reports/students` | A, C* | Reports |
+| 71 | GET | `/reports/rooms` | A, C* | Reports |
+| 72 | GET | `/reports/accommodations` | A, C* | Reports |
+| 73 | GET | `/reports/finance` | A | Reports |
+| 74 | GET | `/reports/:scope/export` | A, C* | Reports |
+| 75 | GET | `/audit-logs` | A | Audit |
+| 76 | GET | `/backups` | A | Backups |
+| 77 | POST | `/backups` | A | Backups |
+| 78 | GET | `/backups/:id` | A | Backups |
+| 79 | POST | `/backups/:id/restore` | A | Backups |
+| 80 | DELETE | `/backups/:id` | A | Backups |
+| 81 | GET | `/settings` | A | Settings |
+| 82 | GET | `/settings/:key` | A | Settings |
+| 83 | PATCH | `/settings/:key` | A | Settings |
+
+`C*` — предположение до Q-USER-01/02. Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04).
+
+---
+
+## 18. Сложные операции (пошагово)
+
+### 18.1. Заселение
+
+1. Валидация DTO → 2. `GET` студента/комнаты (404) → 3. статусы (422) → 4. транзакция: `SELECT room FOR UPDATE` → подсчёт активных → 5. INSERT (`ON CONFLICT` по частичному индексу → 409) → 6. COMMIT → 7. AuditLog → 8. `201`.
+- Сбой на любом шаге — откат (нет частичных записей).
+
+### 18.2. Выселение
+
+1. Найти ACTIVE-запись (404/422) → 2. дата ≥ checkIn (400) → 3. UPDATE status/completion → 4. AuditLog → 5. `200`.
+- История сохраняется, запись не удаляется `[ТЗ §8.2]`.
+
+### 18.3. Переселение
+
+1. Найти активное проживание студента (422, если нет) → 2. транзакция: `FOR UPDATE` старая комната + новая → 3. checkout старой (сейчас) → 4. check-in новой (все проверки §18.1) → 5. COMMIT → 6. AuditLog `ACCOMMODATION_RELOCATE` (обе записи) → 7. `201`.
+- Обе записи проживания сохраняются `[ТЗ §18]`.
+
+### 18.4. Создание начислений (авто)
+
+1. Проверка роли/периода (422 CLOSED) → 2. транзакция → 3. выборка активных студентов периода → 4. выбор тарифа (422, если нет) → 5. расчёт суммы (политика Q-FIN-02) → 6. bulk INSERT с ON CONFLICT DO NOTHING → 7. подсчёт created/skipped → 8. COMMIT → 9. AuditLog (`CHARGE_AUTO_GENERATE` сводной) → 10. `200`.
+- Повторный вызов → created=0, skipped=N (идемпотентность) `[ТЗ §9.2]`.
+
+### 18.5. Регистрация платежа
+
+1. `Idempotency-Key` (повтор с тем же ключом и телом → вернуть исходный ответ; с другим телом → 409) → 2. проверки студента/периода → 3. транзакция: INSERT Payment → аллокация FIFO (или из DTO) → INSERT PaymentAllocation → 4. COMMIT → 5. AuditLog → 6. `201` с аллокациями.
+- Частичная оплата: аллокация < полного остатка — остаток debt уменьшается на сумму `[ТЗ §9.4]`.
+
+### 18.6. Финансовые корректировки
+
+1. `Idempotency-Key` → 2. валидация связей тип↔ссылка → 3. проверка периода OPEN → 4. транзакция: INSERT FinancialAdjustment (+ UPDATE Payment.status при отмене) → 5. COMMIT → 6. AuditLog → 7. `201`.
+- Физического удаления/UPDATE исходных операций нет `[ТЗ §9.5]`.
+
+### 18.7. Архивация и восстановление студента
+
+- **Archive:** проверки: нет активного заселения (иначе 422 — сначала выселить) `[ПРЕДПОЛОЖЕНИЕ: Q-STU-08]` → UPDATE status=ARCHIVED → AuditLog → `200`. Финансы/история не трогаются `[ТЗ §6.3]`.
+- **Restore:** UPDATE status=ACTIVE → AuditLog → `200`.
+- **Delete:** проверка зависимостей (§10.4 БД) → при наличии `409` + список → иначе каскад/удаление → AuditLog (снимок) → `200`.
+
+### 18.8. Экспорт отчётов
+
+1. Роль/валидация фильтров → 2. сборка данных (те же запросы, что предпросмотр) → 3. генерация: PDFKit (TTF кириллица) либо ExcelJS → 4. `200` + `Content-Type: application/pdf` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `Content-Disposition: attachment; filename="…"`, тело — буфер → 5. Electron Main: save-dialog → запись → 6. AuditLog `REPORT_EXPORT`.
+- Фильтры идентичны предпросмотру `[ТЗ §10.1]`.
+
+### 18.9. Создание и восстановление резервной копии
+
+**Create:** 1. INSERT Backup(RUNNING) → 2. `pg_dump` + копия storage + manifest → 3. проверка (размер/читаемость) → 4. UPDATE COMPLETED(+fileSize) либо FAILED(+errorMessage) → 5. AuditLog → ответ по статусу.
+
+**Restore:** 1. только A; 2. запрет параллельных мутаций (Setting maintenance=true; новые мутации → 422) → 3. подтверждение клиента (опасная операция) → 4. остановка Backend (Electron, §5.4) → 5. `pg_restore` + восстановление storage → 6. запуск Backend → 7. снятие maintenance → 8. health-check → 9. AuditLog `BACKUP_RESTORE` → 10. `200`.
+- Ошибки: `422` идёт операция; `422` копия не COMPLETED; `500` с описанием (без секретов).
+
+---
+
+## 19. Правила транзакций и идемпотентности
+
+| Операция | Транзакция | Идемпотентность |
+|---|---|---|
+| Заселение/выселение/переселение | Обязательна (§16.8, §18.1–18.3) | Частичный UNIQUE + проверки |
+| Платёж | Обязательна | `Idempotency-Key` (обязателен) |
+| Ручное начисление | Обязательна | `Idempotency-Key` |
+| Генерация начислений | Обязательна (на период) | UNIQUE AUTO-записей; повтор — created=0 |
+| Корректировка | Обязательна | `Idempotency-Key` |
+| Закрытие периода | Обязательна | Повтор → 422 |
+| Архив/restore/настройки | Обязательна (где применимо) | Естественные проверки |
+
+`Idempotency-Key`: заголовок, UUID; хранение ключа — таблица/Redis не требуется: предположительно короткоживущий кэш на Backend либо детерминированный хеш тела в `AuditLog` `[ПРЕДПОЛОЖЕНИЕ: Q-TECH-07 — механизм]`. Срок жизни ключа — 24 ч (предположение).
+
+## 20. Защита от конкурентных запросов
+
+- Финансовые и жилищные мутации сериализуются блокировками строк (`FOR UPDATE`) — `DATABASE_DESIGN.md` §16.
+- Двойной клик/повтор: `Idempotency-Key` (финансы) + уникальные индексы (заселение, AUTO-начисления).
+- Два пользователя в одну комнату: подсчёт под блокировкой строки комнаты → вторая транзакция видит полную → `422 ROOM_FULL`.
+- Тесты §18 ТЗ покрывают сценарии одновременности и сбоя.
+
+## 21. Работа с фотографиями и файлами
+
+**Загрузка** (`POST /rooms/:id/photos`, `POST /students/:id/documents`):
+- `Content-Type: multipart/form-data`, поле `file`; опц. `isMain`.
+- Путь: Renderer → IPC `files.upload` → Main (чтение файла) → HTTP multipart к Backend → Backend валидирует тип/размер, генерирует UUID-имя, пишет в `storage/...`, создаёт запись → `201` с метаданными.
+- Лимиты: размер — Q-DOC-03 (предположение 10 МБ); типы: изображения png/jpeg/webp; документы — pdf/png/jpeg (предположение).
+- Ошибки: `413`, `400` неверный тип, `404`.
+
+**Скачивание/экспорт:** §18.8; Renderer не имеет прямого доступа к ФС.
+
+**URL изображений:** не отдаём абсолютных путей; клиент получает `filePath`/`photoId`, а рендер изображения — через IPC `files.read` (Main читает и возвращает data URL/blob) `[ПРЕДПОЛОЖЕНИЕ: Q-DOC-04 — механизм отдачи бинарей]`.
+
+## 22. Взаимодействие Frontend с Backend
+
+1. `services/` вызывает `window.dormitoryApi.backend.request({ method, path, query, body, idempotencyKey? })`.
+2. Main добавляет base URL, `Authorization`, `Content-Type`, выполняет fetch, возвращает `{ status, body }` либо бросает типизированную ошибку.
+3. Хук `useApi` маппит результат в состояние (loading/data/error), инвалидирует связанные запросы после мутаций.
+4. Единая обработка 401 → разлогин; 403 → сообщение «Недостаточно прав»; 422 → показ `message` + `details`.
+
+## 23. Принципы обработки ошибок на клиенте
+
+- Показывать `error.message` (русский); не показывать `code`/stack/sql (§13.4 ТЗ).
+- Ошибки валидации формы — зеление полей из `details[]`.
+- 409/422 в операциях — модальные понятные сообщения + что делать.
+- Сетевые/500 — toast + предложение повторить; при недоступности Backend — состояние из §9.3 ARCHITECTURE.
+- Подтверждение опасных действий (удаление, отмена платежа, restore) — до отправки запроса.
+
+## 24. Согласованность с DATABASE_DESIGN.md
+
+- Все DTO используют поля §8 `DATABASE_DESIGN.md` (camelCase).
+- Ответы не содержат `passwordHash`, `tokenVersion`, абсолютных путей, `previousValues` секретов.
+- Вычисляемые поля (`occupancy`, `debt`, `occupiedCount`) не являются колонками и всегда рассчитываются Backend.
+
+---
+
+*Спецификация согласована с `DATABASE_DESIGN.md` (сущности), `ARCHITECTURE.md` (IPC-модель, роли), `DEVELOPMENT_PLAN.md` (этапы API), `OPEN_QUESTIONS.md` (помеченные `C*` и `[ПРЕДПОЛОЖЕНИЕ]`).*
