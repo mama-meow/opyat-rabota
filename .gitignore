@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+storage/
+*.log
+*.pid
+install-done.txt
+*.tsbuildinfo
+.env
+secrets.env
+coverage/

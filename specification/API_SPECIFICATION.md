@@ -26,7 +26,7 @@
 
 | Режим | Base URL |
 |---|---|
-| Локальный (по умолчанию) | `http://127.0.0.1:3200/api/v1` `[ПРЕДПОЛОЖЕНИЕ: порт 3200 — Q-TECH-04]` |
+| Локальный (по умолчанию) | `http://127.0.0.1:3200/api/v1` `[решено: порт 3200 — Q-TECH-04/R-D-13]` |
 | LAN | `http://<IP-сервера>:3200/api/v1` |
 
 - Версия в пути (`v1`); несовместимые изменения — новая версия.
@@ -96,7 +96,7 @@
 
 - `POST /api/v1/auth/login` → `{ data: { accessToken, expiresIn, user } }`.
 - Далее: заголовок `Authorization: Bearer <accessToken>`.
-- Токен — JWT (sub = userId, role, tokenVersion); срок — Q-TECH-04 (предположение 12 часов).
+- Токен — JWT (sub = userId, role, tokenVersion); срок — 12 часов (решено Q-TECH-04/R-D-13).
 - `tokenVersion` пользователя сверяется при проверке токена (отзыв сессий).
 - Refresh-токены не предусмотрены (повторный вход).
 
@@ -167,7 +167,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 } }
 ```
 - Ошибки: `400` валидация; `401 UNAUTHORIZED` (неверные учётные данные — единое сообщение); `403 FORBIDDEN` (`isActive=false`).
-- Проверки: bcrypt/argon2 compare; аудит `AUTH_LOGIN` (успех/неуспех без пароля).
+- Проверки: bcryptjs compare (Q-TECH-01/R-D-11); аудит `AUTH_LOGIN` (успех/неуспех без пароля).
 
 **POST `/auth/change-password`**
 - DTO: `{ currentPassword, newPassword (min 8 — предположение Q-SEC-02) }`

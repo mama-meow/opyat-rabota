@@ -1,0 +1,111 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { Request, Response } from 'express';
+
+interface ErrorBody {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
+
+function codeForStatus(status: number): string {
+  switch (status) {
+    case 400:
+      return 'VALIDATION_ERROR';
+    case 401:
+      return 'UNAUTHORIZED';
+    case 403:
+      return 'FORBIDDEN';
+    case 404:
+      return 'NOT_FOUND';
+    case 409:
+      return 'CONFLICT';
+    case 413:
+      return 'PAYLOAD_TOO_LARGE';
+    case 422:
+      return 'BUSINESS_RULE_VIOLATION';
+    default:
+      return 'INTERNAL_ERROR';
+  }
+}
+
+/**
+ * Единый формат ошибок: `{ error: { code, message, details? } }` (API §7).
+ * Без stack traces и SQL в ответе (ТЗ §13.4).
+ */
+@Catch()
+export class AllExceptionsFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+    const req = ctx.getRequest<Request>();
+    if (res.headersSent) return;
+
+    let status = HttpStatus.INTERNAL_SERVER_ERROR;
+    let code = 'INTERNAL_ERROR';
+    let message = 'Внутренняя ошибка сервера';
+    let details: unknown;
+
+    if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      code = codeForStatus(status);
+      const response = exception.getResponse();
+      if (typeof response === 'string') {
+        message = response;
+      } else if (typeof response === 'object' && response !== null) {
+        const obj = response as Record<string, unknown>;
+        message =
+          typeof obj.message === 'string'
+            ? obj.message
+            : status === 400
+              ? 'Ошибка валидации данных'
+              : exception.message;
+        if (Array.isArray(obj.message)) {
+          details = obj.message;
+          message = 'Ошибка валидации данных';
+          code = 'VALIDATION_ERROR';
+        }
+      }
+    } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
+      switch (exception.code) {
+        case 'P2002':
+          status = HttpStatus.CONFLICT;
+          code = 'CONFLICT';
+          message = 'Нарушение уникальности записи';
+          break;
+        case 'P2025':
+          status = HttpStatus.NOT_FOUND;
+          code = 'NOT_FOUND';
+          message = 'Запись не найдена';
+          break;
+        case 'P2003':
+          status = HttpStatus.CONFLICT;
+          code = 'CONFLICT';
+          message = 'Связанная запись не найдена или используется';
+          break;
+        default:
+          status = HttpStatus.INTERNAL_SERVER_ERROR;
+          code = 'INTERNAL_ERROR';
+          message = 'Внутренняя ошибка сервера';
+      }
+    }
+
+    // Детали — только на сервере (лог), клиенту — без SQL и стеков
+    if (status >= 500) {
+      console.error(`[Backend] ${req.method} ${req.url} →`, exception);
+    }
+
+    const body: ErrorBody = {
+      error: details !== undefined ? { code, message, details } : { code, message },
+    };
+    res.status(status).json(body);
+  }
+}

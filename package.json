@@ -1,0 +1,94 @@
+{
+  "name": "dormitory-management",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dormitory Management System — десктопная система управления студенческим общежитием",
+  "main": "dist-electron/main.js",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@prisma/client": "^6.19.3",
+    "@tanstack/react-query": "^5.108.7",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "clsx": "^2.1.1",
+    "electron-store": "^8.2.0",
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.0.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "jest": "^30.5.2",
+    "prisma": "^6.19.3",
+    "tailwindcss": "^4.3.5",
+    "ts-jest": "^29.4.15",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n fe,be,el -c cyan,magenta,yellow \"npm:dev:frontend\" \"npm:dev:backend\" \"npm:dev:electron\"",
+    "dev:frontend": "vite",
+    "dev:backend": "npm run build:backend && concurrently -k -n tsc,node -c blue,green \"tsc -p tsconfig.backend.json --watch --preserveWatchOutput\" \"node --watch dist/backend/main.js\"",
+    "dev:electron": "npm run build:electron && cross-env DORMITORY_DEV=1 electron .",
+    "start": "electron .",
+    "build": "npm run build:frontend && npm run build:backend && npm run build:electron",
+    "build:frontend": "vite build",
+    "build:backend": "tsc -p tsconfig.backend.json",
+    "build:electron": "node scripts/build-electron.mjs",
+    "typecheck": "tsc -p tsconfig.backend.json --noEmit && tsc -p tsconfig.frontend.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "npm run build:backend && npm run test:unit && npm run smoke",
+    "test:unit": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "smoke": "node scripts/smoke.mjs",
+    "secrets:init": "tsx scripts/init-secrets.ts",
+    "db:setup": "tsx scripts/setup-db.ts",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "node scripts/migrate.mjs"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/tests/unit"
+    ],
+    "extensionsToTreatAsEsm": [
+      ".ts"
+    ],
+    "setupFiles": [
+      "reflect-metadata"
+    ],
+    "transform": {
+      "^.+\\.ts$": [
+        "ts-jest",
+        {
+          "useESM": true,
+          "tsconfig": "tsconfig.test.json"
+        }
+      ]
+    }
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "@prisma/client@6.19.3": true,
+    "prisma@6.19.3": true,
+    "@prisma/engines": true,
+    "@parcel/watcher": true
+  }
+}

@@ -139,11 +139,11 @@
 |---|---|---|---|---|
 | **id** | UUID | нет | `gen_random_uuid()` | **PK** |
 | **username** | TEXT | нет | — | UNIQUE (`uq_user_username`); длина 3–64 (validation) |
-| **passwordHash** | TEXT | нет | — | bcrypt/argon2-хеш (Q-TECH-01); никогда не отдаётся API |
+| **passwordHash** | TEXT | нет | — | bcryptjs-хеш (решено Q-TECH-01/R-D-11); никогда не отдаётся API |
 | **fullName** | TEXT | да | NULL | Отображаемое имя |
 | **roleId** | UUID | нет | — | **FK** → `Role.id` ON DELETE RESTRICT |
 | **isActive** | BOOLEAN | нет | `true` | Деактивация вместо удаления |
-| **tokenVersion** | INT | нет | `0` | Принудительный отзыв сессий (increment) `[ПРЕДПОЛОЖЕНИЕ: Q-TECH-04]` |
+| **tokenVersion** | INT | нет | `0` | Принудительный отзыв сессий (increment) `[ПРИНЯТО: Q-TECH-04/R-D-13]` |
 | **lastLoginAt** | TIMESTAMPTZ | да | NULL | — |
 | **createdAt** | TIMESTAMPTZ | нет | `now()` | — |
 | **updatedAt** | TIMESTAMPTZ | нет | `now()` | — |
@@ -1017,7 +1017,7 @@ model Payment {
 
 ### 17.5. Обновление приложения
 
-- Данные (`%APPDATA%`, PostgreSQL, storage) не должны затираться установщиком/обновлением `[ТЗ §14, Этап 10]`.
+- Данные (`%LOCALAPPDATA%\DormitoryManagement`, PostgreSQL, storage) не должны затираться установщиком/обновлением `[ТЗ §14, Этап 10; Q-OPS-04/R-D-16]`.
 
 ---
 
@@ -1042,7 +1042,8 @@ model Payment {
 | Q-ACC-04 | Значения AccommodationStatus | enum |
 | Q-BKP-01/02 | Расписание и ретеншен бэкапов | Setting, поведение AUTO |
 | Q-DOC-03 | Типы и лимиты загружаемых файлов | Валидация |
-| Q-TECH-01 | bcrypt vs Argon2 | Техническая реализация hash |
+
+> Решено 10.12.2026: Q-TECH-01 — `bcryptjs` (R-D-11); техническая реализация hash зафиксирована.
 
 ---
 

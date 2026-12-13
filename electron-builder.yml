@@ -1,0 +1,17 @@
+appId: ru.dormitory.management
+productName: DormitoryManagement
+directories:
+  output: release
+# Backend спавнится как дочерний процесс из app.getAppPath() — asar недоступен Node
+asar: false
+files:
+  - dist-electron/**
+  - dist/frontend/**
+  - dist/backend/**
+  - package.json
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true

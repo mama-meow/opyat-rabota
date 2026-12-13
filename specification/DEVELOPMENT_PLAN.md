@@ -124,7 +124,7 @@ flowchart LR
 1. Разработка: `concurrently` (vite dev + nest --watch + electron) — настройка в Э1.
 2. Прод-сборка: frontend (vite build) → backend (nest build) → electron main/preload (esbuild/tsc) → `electron-builder` (NSIS).
 3. В установщик включить: `dist/` (renderer, backend, electron), `resources/` (шрифты), скрипт/действия инициализации БД (Э10).
-4. Данные пользователя — `%APPDATA%` и PostgreSQL; не в каталоге Program Files.
+4. Данные пользователя — `%LOCALAPPDATA%\DormitoryManagement` (Q-OPS-04/R-D-16) и PostgreSQL; не в каталоге Program Files.
 5. Обновление — без потери данных (Э10, чек-лист).
 
 ---
@@ -152,11 +152,11 @@ flowchart LR
 **Тесты:** не применяются (документирование).
 
 **Ожидаемые результаты / критерии приёмки:**
-- Пять документов в корне, на русском, без взаимных противоречий.
+- Пять документов в папке `specification/`, на русском, без взаимных противоречий.
 - Все неопределённости — в `OPEN_QUESTIONS.md`; техпредположения помечены.
 - Пользователь подтвердил документы и ответил на блокирующие вопросы.
 
-**Условия перехода к Э1:** подтверждение пользователя + ответы на вопросы категории «до Э1» (см. §«Блокирующие» ниже).
+**Условия перехода к Э1:** подтверждение пользователя. Блокирующие вопросы «до Э1» отвечены (Q-TECH-01/03/04, Q-OPS-01/04, Q-SEC-01 — DECIDED 10.12.2026, см. `OPEN_QUESTIONS.md` §3); осталось подтверждение на сам Э1.
 **Риски:** неполный ответ пользователя → задержка Э2 (финансовая схема).
 
 ---
@@ -166,20 +166,20 @@ flowchart LR
 | | |
 |---|---|
 | **Цель** | Каркас репозитория: запускаемое окно Electron + React + NestJS + Prisma, соединение с локальной PostgreSQL, рабочая сборка |
-| **Предусловия** | КП-0; ответы Q-TECH-01, Q-TECH-03, Q-TECH-04, Q-OPS-01, Q-OPS-04, Q-SEC-01 |
-| **Зависимости** | Э0; установленная/бандлируемая PostgreSQL (Q-OPS-01) |
+| **Предусловия** | КП-0; все блокирующие вопросы Э1 отвечены: Q-TECH-01 (bcryptjs), Q-TECH-03 (TanStack Query), Q-TECH-04 (3200/12 ч/tokenVersion), Q-OPS-01 (предустановка PostgreSQL), Q-OPS-04 (`%LOCALAPPDATA%`), Q-SEC-01 (secrets.env) — DECIDED 10.12.2026 |
+| **Зависимости** | Э0; установленный отдельно PostgreSQL 18 (Q-OPS-01/R-D-14) |
 
 **Задачи:**
 1. Инициализация git, `package.json`, workspace/структура каталогов (ARCHITECTURE §14).
 2. TypeScript-проекты: `tsconfig` для electron, frontend, backend, shared.
-3. Vite + React + Tailwind + shadcn/ui + React Router (заглушка layout без бизнес-страниц).
+3. Vite + React + Tailwind + shadcn/ui + React Router + TanStack Query (Q-TECH-03/R-D-12) (заглушка layout без бизнес-страниц).
 4. Electron: `main.ts`, `preload.ts`, безопасные `webPreferences`, окно загрузки.
 5. NestJS: bootstrap, глобальные ValidationPipe/ExceptionFilter, `GET /health`.
 6. Prisma: `schema.prisma` (datasource с schemas), **пробная миграция multiSchema**, `PrismaService`.
 7. Скрипты запуска: dev (3 процесса), build.
 8. IPC-мост: `backend.request`, статус Backend, health-polling; spawn Backend через `ELECTRON_RUN_AS_NODE` (ARCHITECTURE §5.4).
 9. Electron Store: `backendUrl`, `backendPort`.
-10. Конфигурация секретов вне кода (Q-SEC-01): генерация `secrets.env` при первом запуске.
+10. Конфигурация секретов вне кода (Q-SEC-01/R-D-17): при первом запуске генерировать случайный пароль PostgreSQL и JWT-секрет → `secrets.env` в `%LOCALAPPDATA%\DormitoryManagement` (Windows ACL, вне репозитория); передавать Backend через env; безопасная обработка отсутствующего/повреждённого файла; создание каталогов данных при первом запуске (Q-OPS-04/R-D-16).
 
 **Создаваемые файлы (основные):** `package.json`, `tsconfig*.json`, `vite.config.ts`, `electron-builder.yml`, `electron/main.ts`, `electron/preload.ts`, `electron/ipc/*`, `src/frontend/app/*`, `src/frontend/layouts/*`, `src/backend/main.ts`, `src/backend/app.module.ts`, `src/backend/modules/health`, `src/backend/config/*`, `src/backend/database/prisma.service.ts`, `prisma/schema.prisma`, `.gitignore`, `README.md`.
 **Изменяемые:** `ARCHITECTURE.md` (уточнение структуры при необходимости).
@@ -187,13 +187,14 @@ flowchart LR
 **Тесты:** smoke — скрипт проверки (запуск health, typecheck); unit — health-контроллер.
 **Критерии приёмки (КП-1):**
 - `npm run dev` открывает окно; Backend поднимается автоматически; `/health` → `db: up`.
+- При занятом порте 3200 — понятная ошибка запуска без аварийного завершения приложения (Q-TECH-04/R-D-13).
 - При остановленной службе PostgreSQL — понятная ошибка (без stack trace).
 - `contextIsolation/nodeIntegration` выставлены по ARCHITECTURE §5.5; Renderer без `require`.
 - Пробная миграция multiSchema прошла.
 - typecheck + build + tests зелёные.
 
 **Условия перехода:** подтверждение пользователя.
-**Риски:** R1 (нативные модули паролей — тест bcrypt/argon2 в этом этапе), R3 (multiSchema), спор sandbox/preload.
+**Риски:** R3 (multiSchema), спор sandbox/preload. R1 снят (bcryptjs — Q-TECH-01/R-D-11).
 
 ---
 
@@ -232,11 +233,11 @@ flowchart LR
 | | |
 |---|---|
 | **Цель** | Рабочая авторизация: вход, JWT, RolesGuard, выход, смена пароля, управление пользователями (ADMIN) |
-| **Предусловия** | КП-2; Q-TECH-04 (срок токена), Q-USER-04 (последний админ) |
+| **Предусловия** | КП-2; Q-USER-04 (Q-TECH-04 — DECIDED: срок токена 12 ч) |
 | **Зависимости** | Э2 |
 
 **Задачи:**
-1. Модуль `auth`: login, me, logout, change-password; bcrypt/argon2 (Q-TECH-01).
+1. Модуль `auth`: login, me, logout, change-password; bcryptjs (Q-TECH-01/R-D-11).
 2. JWT-стратегия, `JwtAuthGuard`, `RolesGuard`, декоратор `@Roles`.
 3. Модуль `users`: CRUD + reset-password (только ADMIN).
 4. Страница Login (React), хранение токена, перехват 401.
@@ -253,7 +254,7 @@ flowchart LR
 - Смена пароля отзывает старые токены (tokenVersion).
 
 **Условия перехода:** подтверждение пользователя.
-**Риски:** неверный выбор библиотеки паролей (задержка — вернуться к Q-TECH-01).
+**Риски:** нет открытых по выбору библиотек паролей (bcryptjs зафиксирован, Q-TECH-01).
 
 ---
 
@@ -423,12 +424,12 @@ flowchart LR
 | | |
 |---|---|
 | **Цель** | Установщик NSIS, работа на чистом Windows 10/11 без IDE |
-| **Предусловия** | КП-6; Q-OPS-01 (что включаем: PostgreSQL?), Q-OPS-02 (первый админ) |
+| **Предусловия** | КП-6; Q-OPS-01 (предустановка PostgreSQL + инструкция — DECIDED), Q-OPS-02 (первый админ) |
 | **Зависимости** | Э9 |
 
 **Задачи:**
 1. `electron-builder.yml`: сборка renderer/backend/electron, `resources/`, `extraResources`.
-2. Инициализация при установке/первом запуске: `secrets.env`, каталоги storage, проверка/инициализация PostgreSQL (по Q-OPS-01), `prisma migrate deploy`, сид.
+2. Инициализация при установке/первом запуске: `secrets.env`, каталоги storage (в `%LOCALAPPDATA%\DormitoryManagement`), проверка наличия PostgreSQL (Q-OPS-01/R-D-14, с понятной ошибкой и инструкцией), `prisma migrate deploy`, сид.
 3. Проверка запуска Backend из установленного приложения (`ELECTRON_RUN_AS_NODE` + пути в asar/unpacked).
 4. Сценарии: первый запуск, перезапуск, обновление без потери данных, работа без сети.
 5. Чек-лист §19 ТЗ (критерии готовности проекта) — полный прогон.
@@ -453,7 +454,7 @@ flowchart LR
 | Этап | Ключевой результат | Блокирующие вопросы (минимум) | КП |
 |---|---|---|---|
 | 0 | 5 документов | — | КП-0 |
-| 1 | Каркас, health, multiSchema | Q-TECH-01/03/04, Q-OPS-01/04, Q-SEC-01 | КП-1 |
+| 1 | Каркас, health, multiSchema | Нет (Q-TECH-01/03/04, Q-OPS-01/04, Q-SEC-01 — DECIDED 10.12.2026) | КП-1 |
 | 2 | Схема БД, миграции, сид | Q-FIN-01…06/09/10/12, Q-ROOM-01…03/05, Q-STU-05…08, Q-ACC-04, Q-DOC-03, Q-OPS-02 | КП-2 |
 | 3 | Авторизация, роли, users | Q-USER-04 | КП-3 |
 | 4 | Студенты | Q-USER-01, Q-STU-05, Q-ACC-05 | — |
@@ -462,7 +463,7 @@ flowchart LR
 | 7 | Финансы + тесты 5,6,9,12 | **Q-FIN-01…12**, Q-TECH-07 | КП-5 |
 | 8 | Dashboard, отчёты, экспорт | Q-USER-02, Q-FIN-07 | — |
 | 9 | Аудит, бэкап, безопасность | Q-BKP-01…03, Q-SEC-02, Q-TECH-07 | КП-6 |
-| 10 | Установщик Windows | Q-OPS-01/02 финализация | КП-7 |
+| 10 | Установщик Windows | Q-OPS-02 (Q-OPS-01/04 — DECIDED) | КП-7 |
 
 ---
 
