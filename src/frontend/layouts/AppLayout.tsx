@@ -11,21 +11,34 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
+import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { useBackendStatus } from '@/hooks/useBackendStatus';
 import { cn } from '@/lib/utils';
+import { ROLE_ADMIN, type RoleCode } from '@shared/constants/roles';
 
-const NAV_ITEMS = [
+const NAV_ITEMS: Array<{
+  to: string;
+  label: string;
+  icon: typeof Home;
+  /** Ограничение роли — видно только этим ролям (защита на Backend). */
+  roles?: readonly RoleCode[];
+}> = [
   { to: '/', label: 'Главная', icon: LayoutDashboard },
   { to: '/students', label: 'Студенты', icon: Users },
   { to: '/rooms', label: 'Корпуса и комнаты', icon: Building2 },
   { to: '/accommodations', label: 'Заселение', icon: Home },
   { to: '/finance', label: 'Финансы', icon: Wallet },
   { to: '/reports', label: 'Отчёты', icon: FileText },
-  { to: '/users', label: 'Пользователи', icon: ShieldCheck },
+  { to: '/users', label: 'Пользователи', icon: ShieldCheck, roles: [ROLE_ADMIN] },
   { to: '/audit', label: 'Журнал действий', icon: ClipboardList },
-  { to: '/settings', label: 'Настройки', icon: Settings },
+  { to: '/settings', label: 'Настройки', icon: Settings, roles: [ROLE_ADMIN] },
 ];
+
+const ROLE_LABELS: Record<RoleCode, string> = {
+  ADMIN: 'Администратор',
+  COMMANDANT: 'Комендант',
+};
 
 function StatusBadge() {
   const status = useBackendStatus();
@@ -65,6 +78,11 @@ function StatusBadge() {
 }
 
 export function AppLayout() {
+  const { user, logout } = useAuth();
+  const navItems = NAV_ITEMS.filter(
+    (item) => !item.roles || (user && item.roles.includes(user.role)),
+  );
+
   return (
     <div className="flex h-full">
       <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -76,7 +94,7 @@ export function AppLayout() {
           </div>
         </div>
         <nav className="flex-1 overflow-y-auto px-2 py-3">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {navItems.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -96,7 +114,11 @@ export function AppLayout() {
           ))}
         </nav>
         <div className="border-t border-slate-200 p-3">
-          <Button className="w-full justify-start text-slate-700" disabled>
+          <Button
+            className="w-full justify-start text-slate-700"
+            onClick={() => void logout()}
+            disabled={!user}
+          >
             <LogOut className="h-4 w-4" />
             Выйти
           </Button>
@@ -105,8 +127,13 @@ export function AppLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 items-center justify-between border-b border-slate-200 bg-white px-6">
-          <div className="text-sm font-medium text-slate-600">
-            Dormitory Management System — Этап 1 (каркас)
+          <div className="flex items-center gap-3 text-sm text-slate-600">
+            <span className="font-medium">Dormitory Management System</span>
+            {user && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                {user.fullName || user.username} · {ROLE_LABELS[user.role]}
+              </span>
+            )}
           </div>
           <StatusBadge />
         </header>

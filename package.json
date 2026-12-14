@@ -8,14 +8,19 @@
   "dependencies": {
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
+    "@nestjs/jwt": "^12.0.5",
+    "@nestjs/passport": "^12.0.2",
     "@nestjs/platform-express": "^12.6.3",
     "@prisma/client": "^6.19.3",
     "@tanstack/react-query": "^5.108.7",
+    "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "clsx": "^2.1.1",
     "electron-store": "^8.2.0",
     "lucide-react": "^1.91.0",
+    "passport": "^0.7.0",
+    "passport-jwt": "^4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
@@ -28,6 +33,7 @@
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
+    "@types/passport-jwt": "^4.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
@@ -61,7 +67,13 @@
     "secrets:init": "tsx scripts/init-secrets.ts",
     "db:setup": "tsx scripts/setup-db.ts",
     "prisma:generate": "prisma generate",
-    "prisma:migrate": "node scripts/migrate.mjs"
+    "prisma:migrate": "node scripts/migrate.mjs",
+    "db:seed": "tsx prisma/seed.ts",
+    "verify:stage2": "node scripts/verify-stage2.mjs",
+    "verify:stage3": "npm run build:backend && node scripts/verify-stage3.mjs"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "jest": {
     "testEnvironment": "node",

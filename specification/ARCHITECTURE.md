@@ -342,8 +342,10 @@ src/backend/
 │   └── settings/
 ├── common/                 # guards, interceptors, filters, decorators, dto
 ├── config/                 # env, конфигурация, secrets
-└── database/               # PrismaService, транзакции-хелперы
+└── database/               # PrismaService, transactions (withTransaction, lock*), db-errors
 ```
+
+> **Слой БД (Э2, реализовано):** эталон схемы — `prisma/schema.prisma`; ограничения (CHECK/EXCLUDE/частичные UNIQUE/constraint-триггеры) — SQL-шаг в `prisma/migrations/*`; сид ролей — `prisma/seed.ts` (ADMIN, COMMANDANT; первый администратор — setup-wizard, R-D-37); хелперы — `src/backend/database/{prisma.service,transactions,db-errors}.ts` (транзакции с `FOR UPDATE` в порядке Payment→Charge, маппинг ошибок PostgreSQL → HTTP 409/400); запуск миграций — `scripts/migrate.mjs` (env из `secrets.env`); проверка КП-2 — `scripts/verify-stage2.mjs` (`npm run verify:stage2`: чистая БД, deploy ×2, сид, структурные и негативные проверки).
 
 > **Примечание по структуре ТЗ:** §16 перечисляет `buildings/`, `floors/`, `rooms/` отдельно от `dormitories` отсутствует. Принято: отдельные NestJS-модули `dormitories` (сущность Dormitory), `buildings`, `floors`, `rooms` — как в ТЗ; иерархические запросы могут агрегироваться на уровне сервисов. Это структурное уточнение, не бизнес-правило.
 
@@ -620,12 +622,13 @@ dormitory-management/
 │   │   │                        # reports dashboard audit backups settings
 │   │   ├── common/              # guards, interceptors, filters, decorators
 │   │   ├── config/              # env, secrets
-│   │   └── database/            # PrismaService, транзакции
+│   │   └── database/            # PrismaService, transactions, db-errors
 │   └── shared/
 │       ├── types/               # общие доменные типы (frontend ↔ backend)
 │       └── constants/           # роли, статусы, коды ошибок
 ├── prisma/
-│   ├── schema.prisma
+│   ├── schema.prisma            # эталон схемы (Э2)
+│   ├── seed.ts                  # сид ролей
 │   └── migrations/
 ├── resources/
 │   ├── fonts/                   # TTF для PDFKit (кириллица)
@@ -635,7 +638,7 @@ dormitory-management/
 │   ├── unit/
 │   ├── integration/
 │   └── e2e/                     # (опц.) сценарии
-├── scripts/                     # сборка, утилиты этапов
+├── scripts/                     # migrate.mjs, verify-stage2.mjs (КП-2), setup-db, сборка
 ├── package.json
 ├── tsconfig.json (+ проекты: electron, frontend, backend)
 ├── vite.config.ts
@@ -669,13 +672,13 @@ dormitory-management/
 |---|---|---|---|
 | R1 | ~~Нативные модули bcrypt/argon2 vs ABI Electron~~ **закрыт** (Q-TECH-01/R-D-11) | Этап 1, сборка | Решено: pure-JS `bcryptjs` — нативных модулей нет, совместим с Electron |
 | R2 | ~~Поставка PostgreSQL на целевом ПК~~ **смягчён** (Q-OPS-01/R-D-14) | Этап 1, 10 | Решено: предустановка PostgreSQL 18 отдельно; приложение проверяет наличие/подключение, инструкция по установке |
-| R3 | multiSchema Prisma — совместимость версии | Этап 1–2 | Пробная миграция на Этапе 1; фиксация версии Prisma |
+| R3 | ~~multiSchema Prisma — совместимость версии~~ **закрыт** (Э2/КП-2) | Этап 1–2 | Проверено: Prisma 6.19.3, `schemas = ["public","finance"]`, `migrate deploy` идемпотентен |
 | R4 | PDFKit + кириллица | Этап 8 | TTF в `resources/fonts`, тест генерации |
 | R5 | Restore БД при живом Backend | Этап 9 | Maintenance-режим, остановка Backend, пошаговая процедура |
-| R6 | Гонки при заселении (вместимость, двойное заселение) | Этап 6–7 | Частичный UNIQUE-индекс + `FOR UPDATE` в транзакции; тест §18 |
-| R7 | Идемпотентность авто-начислений при сбое | Этап 7 | UNIQUE (studentId, period) WHERE type=AUTO; транзакция на период |
+| R6 | Гонки при заселении (вместимость, двойное заселение) | Этап 6–7 | Частичный UNIQUE + EXCLUDE + отложенный триггер вместимости + `FOR UPDATE` в транзакции; тест §18 |
+| R7 | Идемпотентность авто-начислений при сбое | Этап 7 | `ux_charges_active_auto` (accommodationId, financePeriodId) WHERE type=AUTO AND status=ACTIVE; транзакция на период |
 | R8 | LAN без TLS | Будущее | Q-TECH-05: согласовать угрозы; опция — self-signed/HTTPS позже |
-| R9 | Отсутствие согласованной финансовой модели (периоды, аллокация, тарифы) | Этап 2 (схема), 7 | Блокирующие вопросы Q-FIN-01…05 **до Этапа 2** |
+| R9 | ~~Отсутствие согласованной финансовой модели~~ **закрыт** (Q-FIN-01…06/09/10/12 — R-D-18…26) | Этап 2, 7 | Модель согласована и реализована в схеме Э2 (КП-2 — 38/38); реализация сервисов — Этап 7 |
 | R10 | Дублирование логики клиент/сервер | Всегда | Правило §1.1.10; code review; тесты на Backend |
 | R11 | Потеря данных при обновлении | Этап 10 | Данные вне каталога установки; проверка сценария обновления |
 
@@ -703,10 +706,12 @@ dormitory-management/
 | D14 | `backendUrl` LAN-клиента — Electron Store с UI настроек; локальный режим без ручной настройки | Q-OPS-03, R-D-15 |
 | D15 | Каталог данных — `%LOCALAPPDATA%\DormitoryManagement`; создание каталогов при первом запуске, ACL, настраиваемый каталог бэкапов | Q-OPS-04, R-D-16 |
 | D16 | Секреты: генерация пароля БД и JWT-секрета при первом запуске; `secrets.env` вне репозитория, Windows ACL, env при spawn | Q-SEC-01, R-D-17 |
+| D17 | Схема БД: `prisma/schema.prisma` + SQL-миграции ограничений (CHECK/EXCLUDE/частичные UNIQUE/constraint-триггеры); воспроизводимость на чистой БД — `npm run verify:stage2` (КП-2) | DEVELOPMENT_PLAN §Э2; ТЗ §3.4, §8, §9 |
+| D18 | Хелперы Backend: `withTransaction` + блокировки строк (`lockPayment`/`lockCharge`/`lockRoom`, порядок Payment→Charge); маппинг ошибок PostgreSQL → HTTP (23505/23P01/23503 → 409, 23514 → 400, инварианты P0001 → 409) | R-D-18…26; тесты §18 ТЗ |
 
 ### 17.2. Нерешённые вопросы
 
-Полный перечень — `OPEN_QUESTIONS.md`. Блокирующие вопросы по этапам — `OPEN_QUESTIONS.md` §3 (авторитетный список): до Этапа 1 — **нет** (Q-OPS-01, Q-OPS-04, Q-SEC-01, Q-TECH-01, Q-TECH-03, Q-TECH-04 — DECIDED 10.12.2026); до Этапа 2 — полный набор Q-FIN-*, Q-ROOM-01…03/05, Q-STU-05…08, Q-ACC-04, Q-DOC-03, Q-OPS-02; до Этапов 4/8 — Q-USER-01, Q-USER-02, Q-STU-05, Q-ACC-05.
+Полный перечень — `OPEN_QUESTIONS.md`. Блокирующие вопросы по этапам — `OPEN_QUESTIONS.md` §3 (авторитетный список): до Этапа 1 — **нет** (DECIDED 10.12.2026); до Этапа 2 — **нет** (Q-FIN-01…06/09/10/12, Q-ROOM-01…03/05, Q-STU-05…08, Q-ACC-04, Q-DOC-03, Q-OPS-02 — DECIDED 13–14.12.2026); до Этапов 4/8 — Q-USER-01, Q-USER-02, Q-STU-05 (реализация DELETE), Q-ACC-05.
 
 ---
 

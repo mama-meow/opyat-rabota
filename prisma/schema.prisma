@@ -2,30 +2,546 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// Пробная схема Этапа 1 (DEVELOPMENT_PLAN §Э1 п.6, DATABASE_DESIGN §14.4):
-// проверка multiSchema (public + finance). Полная схема — Этап 2.
+// Полная схема Этапа 2 (DATABASE_DESIGN §8, согласованные решения Q-FIN-*/Q-ROOM-*/Q-STU-*/Q-ACC-04).
+// Частичные UNIQUE, EXCLUDE, CHECK и триггеры добавляются raw-SQL шагом в миграции.
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
   schemas  = ["public", "finance"]
 }
 
-model Setting {
-  id        String   @id @default(uuid()) @db.Uuid
-  key       String   @unique
-  value     Json
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+// ============ public: enum ============
+
+enum Gender {
+  MALE
+  FEMALE
 
   @@schema("public")
 }
 
-model Tariff {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  price     Decimal  @db.Decimal(10, 2)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+enum StudentStatus {
+  ACTIVE
+  ARCHIVED
 
+  @@schema("public")
+}
+
+enum BuildingStatus {
+  ACTIVE
+  INACTIVE
+
+  @@schema("public")
+}
+
+enum RoomCondition {
+  AVAILABLE
+  MAINTENANCE
+  CLOSED
+
+  @@schema("public")
+}
+
+enum AccommodationStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+
+  @@schema("public")
+}
+
+enum BackupType {
+  MANUAL
+  AUTO
+
+  @@schema("public")
+}
+
+enum BackupStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+
+  @@schema("public")
+}
+
+// ============ finance: enum ============
+
+enum TariffPeriodType {
+  MONTHLY
+
+  @@schema("finance")
+}
+
+enum TariffStatus {
+  ACTIVE
+  INACTIVE
+
+  @@schema("finance")
+}
+
+enum ChargeType {
+  AUTO
+  MANUAL
+
+  @@schema("finance")
+}
+
+enum ChargeStatus {
+  ACTIVE
+
+  @@schema("finance")
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+
+  @@schema("finance")
+}
+
+enum PaymentStatus {
+  POSTED
+  REVERSED
+
+  @@schema("finance")
+}
+
+enum PaymentAllocationStatus {
+  ACTIVE
+  CANCELLED
+
+  @@schema("finance")
+}
+
+enum AdjustmentType {
+  CHARGE_CORRECTION
+  PAYMENT_CANCELLATION
+  REFUND
+  WRITE_OFF
+  PAYMENT_REALLOCATION
+
+  @@schema("finance")
+}
+
+enum FinancePeriodStatus {
+  OPEN
+  CLOSED
+
+  @@schema("finance")
+}
+
+// ============ public: модели ============
+
+model Role {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  users User[]
+
+  // CHECK code IN ('ADMIN','COMMANDANT') — SQL-шаг миграции
+  @@schema("public")
+}
+
+model User {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username       String    @unique
+  passwordHash   String
+  fullName       String?
+  roleId         String    @db.Uuid
+  isActive       Boolean   @default(true)
+  tokenVersion   Int       @default(0)
+  lastLoginAt    DateTime? @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+
+  role                  Role                  @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  accommodationsCreated Accommodation[]       @relation("AccommodationCreator")
+  chargesCreated        Charge[]              @relation("ChargeCreator")
+  paymentsCreated       Payment[]             @relation("PaymentCreator")
+  adjustmentsCreated    FinancialAdjustment[] @relation("AdjustmentCreator")
+  backupsCreated        Backup[]
+  settingsUpdated       Setting[]
+  auditLogs             AuditLog[]
+  periodsClosed         FinancePeriod[]
+
+  @@index([roleId])
+  @@schema("public")
+}
+
+model Student {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  lastName              String
+  firstName             String
+  middleName            String?
+  birthDate             DateTime?     @db.Date
+  gender                Gender?
+  phone                 String?
+  registrationAddress   String?
+  educationalInstitution String?
+  faculty               String?
+  specialty             String?
+  studentGroup          String?
+  documentType          String?
+  documentNumber        String?
+  status                StudentStatus @default(ACTIVE)
+  note                  String?
+  tariffId              String?       @db.Uuid
+  createdAt             DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @db.Timestamptz(6)
+
+  assignedTariff Tariff?              @relation("StudentAssignedTariff", fields: [tariffId], references: [id], onDelete: Restrict)
+  ownedTariffs   Tariff[]             @relation("TariffOwner")
+  documents      StudentDocument[]
+  accommodations Accommodation[]
+  charges        Charge[]
+  payments       Payment[]
+  adjustments    FinancialAdjustment[]
+
+  @@index([lastName, firstName])
+  @@index([studentGroup])
+  @@index([phone])
+  @@index([documentNumber])
+  @@index([status])
+  // CHECK birthDate <= CURRENT_DATE — SQL-шаг миграции
+  @@schema("public")
+}
+
+model StudentDocument {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  studentId        String   @db.Uuid
+  filePath         String
+  originalFileName String
+  mimeType         String
+  sizeBytes        BigInt   @db.BigInt
+  description      String?
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@index([studentId])
+  @@schema("public")
+}
+
+model Dormitory {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String   @unique
+  address     String?
+  description String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  buildings Building[]
+
+  @@schema("public")
+}
+
+model Building {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dormitoryId String        @db.Uuid
+  name        String
+  address     String?
+  status      BuildingStatus @default(ACTIVE)
+  description String?
+  createdAt   DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(6)
+
+  dormitory Dormitory @relation(fields: [dormitoryId], references: [id], onDelete: Restrict)
+  floors    Floor[]
+
+  @@unique([dormitoryId, name])
+  @@index([dormitoryId])
+  @@schema("public")
+}
+
+model Floor {
+  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  buildingId  String  @db.Uuid
+  floorNumber Int
+  name        String?
+  description String?
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  rooms    Room[]
+
+  @@unique([buildingId, floorNumber])
+  // CHECK floorNumber >= 1 — SQL-шаг миграции
+  @@schema("public")
+}
+
+model Room {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  floorId     String        @db.Uuid
+  number      String
+  capacity    Int
+  roomType    String?
+  condition   RoomCondition @default(AVAILABLE)
+  description String?
+  createdAt   DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(6)
+
+  floor          Floor           @relation(fields: [floorId], references: [id], onDelete: Restrict)
+  photos         RoomPhoto[]
+  accommodations Accommodation[]
+
+  @@unique([floorId, number])
+  @@index([condition])
+  // CHECK capacity >= 1 — SQL-шаг миграции
+  @@schema("public")
+}
+
+model RoomPhoto {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roomId           String   @db.Uuid
+  filePath         String   @unique
+  originalFileName String?
+  mimeType         String
+  sizeBytes        BigInt   @db.BigInt
+  isMain           Boolean  @default(false)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  @@index([roomId])
+  // Частичный UNIQUE main-фото — SQL-шаг миграции
+  @@schema("public")
+}
+
+model Accommodation {
+  id           String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  studentId    String              @db.Uuid
+  roomId       String              @db.Uuid
+  checkInDate  DateTime            @db.Date
+  checkOutDate DateTime?           @db.Date
+  status       AccommodationStatus @default(ACTIVE)
+  createdBy    String              @db.Uuid
+  createdAt    DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime            @updatedAt @db.Timestamptz(6)
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  room    Room    @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  creator User    @relation("AccommodationCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  charges Charge[]
+
+  @@index([roomId, status])
+  @@index([studentId])
+  @@index([checkInDate])
+  // Частичный UNIQUE активного заселения, EXCLUDE пересечений,
+  // вместимость комнаты — SQL-шаги миграции
+  @@schema("public")
+}
+
+model Backup {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type           BackupType   @default(MANUAL)
+  status         BackupStatus @default(RUNNING)
+  filePath       String?
+  fileSizeBytes  BigInt?      @db.BigInt
+  errorMessage   String?
+  createdBy      String?      @db.Uuid
+  startedAt      DateTime     @default(now()) @db.Timestamptz(6)
+  finishedAt     DateTime?    @db.Timestamptz(6)
+
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([startedAt])
+  @@index([status])
+  // CHECK fileSizeBytes >= 0 — SQL-шаг миграции
+  @@schema("public")
+}
+
+model AuditLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String?  @db.Uuid
+  action         String
+  entityType     String
+  entityId       String?  @db.Uuid
+  timestamp      DateTime @default(now()) @db.Timestamptz(6)
+  previousValues Json?
+  newValues      Json?
+  description    String?
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([timestamp])
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@index([action])
+  @@schema("public")
+}
+
+model Setting {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique
+  value       Json
+  description String?
+  updatedBy   String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  updatedByUser User? @relation(fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@schema("public")
+}
+
+// ============ finance: модели ============
+
+model Tariff {
+  id          String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String
+  amount      Decimal           @db.Decimal(12, 2)
+  periodType  TariffPeriodType @default(MONTHLY)
+  validFrom   DateTime          @db.Date
+  validTo     DateTime?         @db.Date
+  status      TariffStatus      @default(ACTIVE)
+  description String?
+  studentId   String?           @db.Uuid
+  isDefault   Boolean           @default(false)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime          @updatedAt @db.Timestamptz(6)
+
+  owner            Student?   @relation("TariffOwner", fields: [studentId], references: [id], onDelete: Restrict)
+  assignedStudents Student[]  @relation("StudentAssignedTariff")
+  charges          Charge[]
+
+  @@index([status, validFrom])
+  @@index([validFrom, validTo])
+  // CHECK amount > 0, validTo >= validFrom, isDefault → studentId IS NULL;
+  // EXCLUDE периодов глобальных/индивидуальных; частичный UNIQUE активного
+  // дефолтного тарифа — SQL-шаги миграции
+  @@schema("finance")
+}
+
+model FinancePeriod {
+  id        String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  year      Int
+  month     Int
+  status    FinancePeriodStatus @default(OPEN)
+  closedBy  String?            @db.Uuid
+  closedAt  DateTime?          @db.Timestamptz(6)
+  createdAt DateTime           @default(now()) @db.Timestamptz(6)
+
+  closedByUser User?     @relation(fields: [closedBy], references: [id], onDelete: SetNull)
+  charges      Charge[]
+  payments     Payment[]
+  adjustments  FinancialAdjustment[]
+
+  @@unique([year, month])
+  @@index([status])
+  // CHECK month BETWEEN 1 AND 12 — SQL-шаг миграции
+  @@schema("finance")
+}
+
+model Charge {
+  id                   String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  accommodationId      String       @db.Uuid
+  studentId            String       @db.Uuid
+  financePeriodId      String       @db.Uuid
+  type                 ChargeType
+  status               ChargeStatus @default(ACTIVE)
+  amount               Decimal      @db.Decimal(12, 2)
+  tariffId             String?      @db.Uuid
+  tariffNameSnapshot   String       @db.VarChar(200)
+  tariffAmountSnapshot Decimal      @db.Decimal(12, 2)
+  periodStart          DateTime     @db.Date
+  periodEnd            DateTime     @db.Date
+  reason               String?
+  createdBy            String?      @db.Uuid
+  createdAt            DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime     @updatedAt @db.Timestamptz(6)
+
+  accommodation Accommodation       @relation(fields: [accommodationId], references: [id], onDelete: Restrict)
+  student       Student             @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  financePeriod FinancePeriod       @relation(fields: [financePeriodId], references: [id], onDelete: Restrict)
+  tariff        Tariff?             @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+  creator       User?               @relation("ChargeCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  allocations   PaymentAllocation[]
+  adjustments   FinancialAdjustment[]
+
+  @@unique([id, studentId])
+  @@index([accommodationId, financePeriodId])
+  @@index([studentId, financePeriodId])
+  @@index([periodStart, periodEnd])
+  // CHECK amount > 0, periodEnd >= periodStart;
+  // частичный UNIQUE AUTO-начисления — SQL-шаги миграции
+  @@schema("finance")
+}
+
+model Payment {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  studentId          String        @db.Uuid
+  financePeriodId    String        @db.Uuid
+  amount             Decimal       @db.Decimal(12, 2)
+  paymentDate        DateTime      @db.Date
+  method             PaymentMethod
+  relatedPeriodStart DateTime?     @db.Date
+  description        String?
+  status             PaymentStatus @default(POSTED)
+  createdBy          String        @db.Uuid
+  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
+
+  student       Student             @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  financePeriod FinancePeriod       @relation(fields: [financePeriodId], references: [id], onDelete: Restrict)
+  creator       User                @relation("PaymentCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  allocations   PaymentAllocation[]
+  adjustments   FinancialAdjustment[]
+
+  @@unique([id, studentId])
+  @@index([studentId, paymentDate])
+  @@index([paymentDate])
+  @@index([studentId, financePeriodId])
+  // CHECK amount > 0 — SQL-шаг миграции
+  @@schema("finance")
+}
+
+model PaymentAllocation {
+  id         String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId  String                  @db.Uuid
+  chargeId   String                  @db.Uuid
+  studentId  String                  @db.Uuid
+  amount     Decimal                 @db.Decimal(12, 2)
+  status     PaymentAllocationStatus @default(ACTIVE)
+  createdAt  DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime                @updatedAt @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId, studentId], references: [id, studentId], onDelete: Restrict)
+  charge  Charge  @relation(fields: [chargeId, studentId], references: [id, studentId], onDelete: Restrict)
+
+  @@index([chargeId])
+  @@index([studentId, chargeId])
+  // CHECK amount > 0; составные FK (paymentId, studentId)/(chargeId, studentId);
+  // отложенные триггеры сумм; частичный UNIQUE активной пары — SQL-шаги миграции
+  @@schema("finance")
+}
+
+model FinancialAdjustment {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type             AdjustmentType
+  studentId        String         @db.Uuid
+  financePeriodId  String         @db.Uuid
+  chargeId         String?        @db.Uuid
+  paymentId        String?        @db.Uuid
+  amount           Decimal        @db.Decimal(12, 2)
+  reason           String         @db.VarChar(500)
+  adjustmentDate   DateTime       @db.Date
+  createdBy        String         @db.Uuid
+  createdAt        DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime       @updatedAt @db.Timestamptz(6)
+
+  student       Student       @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  financePeriod FinancePeriod @relation(fields: [financePeriodId], references: [id], onDelete: Restrict)
+  charge        Charge?       @relation(fields: [chargeId, studentId], references: [id, studentId], onDelete: Restrict)
+  payment       Payment?      @relation(fields: [paymentId, studentId], references: [id, studentId], onDelete: Restrict)
+  creator       User          @relation("AdjustmentCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@index([studentId, financePeriodId])
+  @@index([chargeId, studentId])
+  @@index([paymentId, studentId])
+  @@index([type])
+  // CHECK: обязательные ссылки по типам, amount > 0 — SQL-шаг миграции
   @@schema("finance")
 }

@@ -1,9 +1,48 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from '@/auth/AuthContext';
 import { AppLayout } from '../layouts/AppLayout';
 import { HomePage } from '../pages/HomePage';
+import { LoginPage } from '../pages/LoginPage';
 import { PlaceholderPage } from '../pages/PlaceholderPage';
+import { SetupPage } from '../pages/SetupPage';
 
+function LoadingScreen() {
+  return (
+    <div className="flex h-full items-center justify-center bg-slate-50 text-sm text-slate-500">
+      Загрузка…
+    </div>
+  );
+}
+
+/**
+ * Маршрутизация Э3: setup (нет пользователей) → login (нет сессии) →
+ * приложение. Скрытые кнопки не защита — права проверяет Backend (§5 ТЗ).
+ */
 export function AppRoutes() {
+  const { user, loading, setupNeeded } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
+
+  if (setupNeeded) {
+    return (
+      <Routes>
+        <Route path="/setup" element={<SetupPage />} />
+        <Route path="*" element={<Navigate to="/setup" replace />} />
+      </Routes>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    );
+  }
+
   return (
     <Routes>
       <Route element={<AppLayout />}>
@@ -16,6 +55,8 @@ export function AppRoutes() {
         <Route path="/users" element={<PlaceholderPage title="Пользователи" />} />
         <Route path="/audit" element={<PlaceholderPage title="Журнал действий" />} />
         <Route path="/settings" element={<PlaceholderPage title="Настройки" />} />
+        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/setup" element={<Navigate to="/" replace />} />
         <Route path="*" element={<PlaceholderPage title="Раздел не найден" />} />
       </Route>
     </Routes>
