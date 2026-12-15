@@ -1,8 +1,19 @@
 import { dialog, ipcMain } from 'electron';
-import { writeFile } from 'node:fs/promises';
-import type { FileFilter, SaveFileOptions } from '../../src/shared/types/ipc';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { extname, isAbsolute, join, resolve, sep } from 'node:path';
+import type { FileFilter, FileReadResult, SaveFileOptions } from '../../src/shared/types/ipc';
+import { getDataDir } from '../secrets';
 
 const MAX_SAVE_BYTES = 100 * 1024 * 1024;
+const MAX_READ_BYTES = 25 * 1024 * 1024;
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+};
 
 function saveDataBytes(data: string, encoding: 'utf8' | 'base64'): number {
   return encoding === 'base64'
@@ -74,6 +85,34 @@ export function registerFilesIpc(getWindow: () => Electron.BrowserWindow | null)
       encoding === 'base64' ? Buffer.from(opts.data, 'base64') : Buffer.from(opts.data, 'utf8');
     await writeFile(result.filePath, buffer);
     return result.filePath;
+  });
+
+  /**
+   * Чтение файла из каталога данных `storage/` → data URL (R-D-42, Q-DOC-04).
+   * White-list: только путь внутри `storage/`; абсолютные пути и «..» отклоняются.
+   * Renderer не получает доступа к ФС — только результат чтения.
+   */
+  ipcMain.handle('files:read', async (_event, raw: unknown): Promise<FileReadResult | null> => {
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > 500) return null;
+    if (raw.includes('\\') || raw.includes('\0') || isAbsolute(raw)) return null;
+
+    const storageRoot = resolve(getDataDir(), 'storage');
+    const fullPath = resolve(storageRoot, raw);
+    if (fullPath === storageRoot || !fullPath.startsWith(storageRoot + sep)) return null;
+
+    try {
+      const info = await stat(fullPath);
+      if (!info.isFile() || info.size === 0 || info.size > MAX_READ_BYTES) return null;
+      const buffer = await readFile(fullPath);
+      const mime = MIME_BY_EXT[extname(fullPath).toLowerCase()] ?? 'application/octet-stream';
+      return {
+        dataUrl: `data:${mime};base64,${buffer.toString('base64')}`,
+        mimeType: mime,
+        sizeBytes: info.size,
+      };
+    } catch {
+      return null;
+    }
   });
 }
 

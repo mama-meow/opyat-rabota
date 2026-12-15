@@ -5,6 +5,8 @@ import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { PlaceholderPage } from '../pages/PlaceholderPage';
 import { SetupPage } from '../pages/SetupPage';
+import { StudentsPage } from '../pages/Students/StudentsPage';
+import { StudentCardPage } from '../pages/Students/StudentCardPage';
 
 function LoadingScreen() {
   return (
@@ -47,7 +49,8 @@ export function AppRoutes() {
     <Routes>
       <Route element={<AppLayout />}>
         <Route path="/" element={<HomePage />} />
-        <Route path="/students" element={<PlaceholderPage title="Студенты" />} />
+        <Route path="/students" element={<StudentsPage />} />
+        <Route path="/students/:id" element={<StudentCardPage />} />
         <Route path="/rooms" element={<PlaceholderPage title="Корпуса и комнаты" />} />
         <Route path="/accommodations" element={<PlaceholderPage title="Заселение" />} />
         <Route path="/finance" element={<PlaceholderPage title="Финансы" />} />

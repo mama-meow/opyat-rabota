@@ -6,6 +6,7 @@
   "main": "dist-electron/main.js",
   "license": "UNLICENSED",
   "dependencies": {
+    "@hookform/resolvers": "^7.0.20",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/jwt": "^12.0.5",
@@ -13,6 +14,7 @@
     "@nestjs/platform-express": "^12.6.3",
     "@prisma/client": "^6.19.3",
     "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-table": "^8.21.3",
     "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -23,10 +25,12 @@
     "passport-jwt": "^4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-hook-form": "^7.93.0",
     "react-router-dom": "^7.18.7",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
-    "tailwind-merge": "^3.7.3"
+    "tailwind-merge": "^3.7.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -70,7 +74,8 @@
     "prisma:migrate": "node scripts/migrate.mjs",
     "db:seed": "tsx prisma/seed.ts",
     "verify:stage2": "node scripts/verify-stage2.mjs",
-    "verify:stage3": "npm run build:backend && node scripts/verify-stage3.mjs"
+    "verify:stage3": "npm run build:backend && node scripts/verify-stage3.mjs",
+    "verify:stage4": "npm run build:backend && node scripts/verify-stage4.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

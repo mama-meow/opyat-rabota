@@ -198,22 +198,23 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
-| GET | `/students` | Список: `search`, `filter[status]`, `filter[living]` (`current\|none`), `filter[buildingId]`, сортировка | A, C |
+| GET | `/students` | Список: `search` (ФИО, группа, телефон, № документа, № комнаты), `filter[status]`, `filter[living]` (`current\|none`), `filter[buildingId]`, сортировка, пагинация | A, C |
 | POST | `/students` | Создать | A, C |
 | GET | `/students/:id` | Карточка + текущая комната + сводка финансов | A, C |
-| PATCH | `/students/:id` | Обновить | A, C* |
-| POST | `/students/:id/archive` | Архивировать | A |
+| PATCH | `/students/:id` | Обновить; COMMANDANT — только белый список полей (R-D-39), иначе `403` | A, C |
+| POST | `/students/:id/archive` | Архивировать; активное заселение → `409` (R-D-40) | A |
 | POST | `/students/:id/restore` | Восстановить | A |
-| DELETE | `/students/:id` | Физическое удаление (условия §10.4 БД) | A |
 | GET | `/students/:id/accommodations` | История проживания | A, C |
-| GET | `/students/:id/charges` | Начисления | A, C |
-| GET | `/students/:id/payments` | Платежи | A, C |
-| GET | `/students/:id/financial-history` | Сводная фин. история + долг | A, C |
-| GET | `/students/:id/documents` | Документы | A, C |
-| POST | `/students/:id/documents` | Загрузить документ (multipart) | A, C* |
-| DELETE | `/students/:id/documents/:docId` | Удалить документ | A |
+| GET | `/students/:id/charges` | Начисления (реальные данные; пусто до Э7) | A, C |
+| GET | `/students/:id/payments` | Платежи (реальные данные; пусто до Э7) | A, C |
+| GET | `/students/:id/financial-history` | Сводная фин. история + долг (формула §11.4 БД) | A, C |
+| GET | `/students/:id/documents` | Документы (список метаданных) | A, C |
+| POST | `/students/:id/documents` | Загрузить документ (JSON + base64, R-D-42) | **A** |
+| DELETE | `/students/:id/documents/:docId` | Удалить документ (+ файл с диска) | A |
 
-> \* Поля, редактируемые COMMANDANT, и доступ к документам — **не определены в ТЗ**: до решения Q-USER-01 действует предположение: COMMANDANT редактирует контактные/учебные поля (phone, faculty, specialty, studentGroup, note), **не** ФИО/документы; документы — без изменений. Помечено как `[ВОПРОС]`.
+> **Удаление студента:** маршрут `DELETE /students/:id` на Э4 **не реализуется** до ответа на Q-OPS-05 (R-D-41); физическое удаление не выполняется никакими операциями. Матрица прав по документам — R-D-43: загрузка только ADMIN (для COMMANDANT `403 FORBIDDEN`), просмотр — ADMIN и COMMANDANT, удаление — только ADMIN.
+
+> **Белый список полей PATCH для COMMANDANT (R-D-39 / Q-USER-01):** `phone`, `registrationAddress`, `faculty`, `specialty`, `studentGroup`, `note`. Любое другое поле в запросе → `403 FORBIDDEN`. `status` через PATCH не меняется (архив — отдельный маршрут, только ADMIN). Для ADMIN — частичный Create без ограничений по составу полей (кроме `status`).
 
 **Create student**
 - DTO: `{ lastName, firstName, middleName?, birthDate?, gender?, phone?, registrationAddress?, educationalInstitution?, faculty?, specialty?, studentGroup?, documentType?, documentNumber?, note? }`
@@ -229,11 +230,22 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 **PATCH `/students/:id`**
 - DTO — частичный Create; `status` не меняется (архив — отдельный маршрут).
-- Ошибки: `404`, `403` (COMMANDANT вне белого списка полей → `403 FORBIDDEN` или `422` — `[ПРЕДПОЛОЖЕНИЕ: 403]`).
+- COMMANDANT: проверка белого списка **до** применения изменений; поле вне списка → `403 FORBIDDEN` (в т.ч. присутствующее в запросе без изменения).
+- Ошибки: `404`, `403`.
 
-**DELETE `/students/:id`**
-- Ошибки: `409 CONFLICT` + `details[]` со списком блокирующих зависимостей (accommodations, charges, payments, adjustments, documents, audit); `422` при действующем хранении (Q-OPS-05).
-- Проверки: только при `status=ARCHIVED` `[ПРЕДПОЛОЖЕНИЕ]`; аудит `STUDENT_DELETE` со снимком.
+**POST `/students/:id/archive`**
+- Проверка на Backend: наличие активного заселения → `409 Conflict` без изменения статуса (R-D-40); статус → `ARCHIVED`.
+- Только ADMIN; для COMMANDANT маршрут → `403` (RolesGuard).
+
+**POST `/students/:id/documents` (загрузка)**
+- Только ADMIN (R-D-43); для COMMANDANT → `403 FORBIDDEN`.
+- Транспорт (R-D-42): JSON через IPC-мост: `{ originalFileName, mimeType, description?, data }`, где `data` — base64 содержимое файла.
+- Лимиты R-D-36: png/jpeg/webp/pdf ≤ 10 МБ (проверка размера и типа после base64-декодирования).
+- Файл: `<dataDir>/storage/student-documents/<studentId>/<uuid>.<ext>` (безопасные имена, каталог данных, вне репозитория); в БД — путь относительно `storage/`.
+- Успех `201`: метаданные документа.
+
+**Просмотр/скачивание документа**
+- Нет отдельного REST-метода: Renderer запрашивает IPC `files.read(filePath)` → Main читает файл (проверка: путь внутри `storage/`) и возвращает **data URL** (R-D-42). Прямого доступа Renderer к ФС нет.
 
 **GET `/students/:id/financial-history`**
 - Query: `dateFrom?`, `dateTo?`
@@ -246,7 +258,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
   "items": [ { "kind": "CHARGE", "date": "2026-01-01", "amount": "3000.00", "…": "…" } ]
 } }
 ```
-- Долг — по формуле `DATABASE_DESIGN.md` §11.4.
+- Долг — строго по формуле `DATABASE_DESIGN.md` §11.4 (без изменений). До Э7 данные пусты — это реальное состояние таблиц, не заглушка.
 
 ### 16.4. Dormitories
 
@@ -545,16 +557,16 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | 11 | GET | `/students` | A, C | Students |
 | 12 | POST | `/students` | A, C | Students |
 | 13 | GET | `/students/:id` | A, C | Students |
-| 14 | PATCH | `/students/:id` | A, C* | Students |
+| 14 | PATCH | `/students/:id` | A, C (белый список R-D-39) | Students |
 | 15 | POST | `/students/:id/archive` | A | Students |
 | 16 | POST | `/students/:id/restore` | A | Students |
-| 17 | DELETE | `/students/:id` | A | Students |
+| 17 | — | `DELETE /students/:id` — **не реализуется** (R-D-41, до Q-OPS-05) | — | Students |
 | 18 | GET | `/students/:id/accommodations` | A, C | Students |
 | 19 | GET | `/students/:id/charges` | A, C | Students |
 | 20 | GET | `/students/:id/payments` | A, C | Students |
 | 21 | GET | `/students/:id/financial-history` | A, C | Students |
 | 22 | GET | `/students/:id/documents` | A, C | Students |
-| 23 | POST | `/students/:id/documents` | A, C* | Students |
+| 23 | POST | `/students/:id/documents` | A (R-D-43) | Students |
 | 24 | DELETE | `/students/:id/documents/:docId` | A | Students |
 | 25 | GET | `/dormitories` | A, C | Dormitories |
 | 26 | POST | `/dormitories` | A | Dormitories |
@@ -618,7 +630,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | 84 | GET | `/setup/status` | — | Setup |
 | 85 | POST | `/setup/first-admin` | — | Setup |
 
-`C*` — предположение до Q-USER-01/02. Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04).
+`C*` — предположение до Q-USER-02 (по Q-USER-01 решение принято — R-D-39). Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04).
 
 ---
 

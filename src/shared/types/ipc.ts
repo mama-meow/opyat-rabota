@@ -46,6 +46,14 @@ export interface SaveFileOptions {
   encoding?: 'utf8' | 'base64';
 }
 
+/** Результат чтения файла из каталога storage (R-D-42): data URL. */
+export interface FileReadResult {
+  /** `data:<mime>;base64,…` — без прямого доступа Renderer к ФС. */
+  dataUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
 export interface DormitoryApi {
   request(req: ApiRequest): Promise<ApiResult>;
   backend: {
@@ -57,6 +65,8 @@ export interface DormitoryApi {
     pickDirectory(title?: string): Promise<string | null>;
     pickFile(title?: string, filters?: FileFilter[]): Promise<string | null>;
     saveFile(opts: SaveFileOptions): Promise<string | null>;
+    /** Чтение файла из `storage/` по относительному пути → data URL (R-D-42). */
+    read(relativePath: string): Promise<FileReadResult | null>;
   };
   app: {
     getInfo(): Promise<AppInfo>;

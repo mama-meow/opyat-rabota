@@ -5,6 +5,7 @@ import type {
   BackendStatus,
   DormitoryApi,
   FileFilter,
+  FileReadResult,
   SaveFileOptions,
 } from '../src/shared/types/ipc';
 
@@ -30,6 +31,8 @@ const api: DormitoryApi = {
       ipcRenderer.invoke('files:pickFile', title, filters),
     saveFile: (opts: SaveFileOptions): Promise<string | null> =>
       ipcRenderer.invoke('files:saveFile', opts),
+    read: (relativePath: string): Promise<FileReadResult | null> =>
+      ipcRenderer.invoke('files:read', relativePath),
   },
   app: {
     getInfo: (): Promise<AppInfo> => ipcRenderer.invoke('app:getInfo'),

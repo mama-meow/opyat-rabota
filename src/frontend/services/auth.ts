@@ -1,6 +1,7 @@
 import { API_PREFIX } from '@shared/constants/api';
 import type { ApiRequest, ApiResult } from '@shared/types/ipc';
 import type { AuthUser, LoginResult, SetupStatus, UserView } from '@shared/types/auth';
+import type { PageMeta } from '@shared/types/students';
 import { apiRequest, unwrapData } from './api';
 
 const TOKEN_KEY = 'dormitory.accessToken';
@@ -68,7 +69,7 @@ interface RequestOptions {
 }
 
 /** Запрос через IPC-мост с токеном и обработкой ошибок API. */
-export async function request<T>(req: ApiRequest, opts: RequestOptions = {}): Promise<T> {
+async function sendRequest(req: ApiRequest, opts: RequestOptions = {}): Promise<ApiResult> {
   const { auth = true, redirectOn401 = true } = opts;
   const headers: Record<string, string> = { ...req.headers };
   const token = getToken();
@@ -87,7 +88,38 @@ export async function request<T>(req: ApiRequest, opts: RequestOptions = {}): Pr
   if (!result.ok) {
     throw parseError(result);
   }
+  return result;
+}
+
+/** Запрос, возвращающий `{ data }` (одиночный объект/значение). */
+export async function request<T>(req: ApiRequest, opts: RequestOptions = {}): Promise<T> {
+  const result = await sendRequest(req, opts);
   return unwrapData<T>(result) as T;
+}
+
+/** Запрос списка: возвращает `{ data, meta }` (пагинация API §12). */
+export async function requestList<T>(
+  req: ApiRequest,
+  opts: RequestOptions = {},
+): Promise<{ data: T[]; meta: PageMeta }> {
+  const result = await sendRequest(req, opts);
+  const body = result.data as { data?: T[]; meta?: PageMeta } | undefined;
+  if (!body || !Array.isArray(body.data)) {
+    throw new ApiError(
+      result.status || 500,
+      'INTERNAL_ERROR',
+      'Некорректный ответ сервера (ожидался список).',
+    );
+  }
+  return {
+    data: body.data,
+    meta: body.meta ?? {
+      page: 1,
+      limit: body.data.length,
+      total: body.data.length,
+      totalPages: 1,
+    },
+  };
 }
 
 export async function login(username: string, password: string): Promise<LoginResult> {
