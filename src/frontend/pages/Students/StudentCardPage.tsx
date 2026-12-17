@@ -364,7 +364,7 @@ export function StudentCardPage() {
           ) : (accommodationsQuery.data ?? []).length === 0 ? (
             <EmptyState
               title="Записей о проживании нет"
-              hint="Заселение оформляется в разделе «Заселение» (Этап 6)."
+              hint="Заселение оформляется в разделе «Заселение»."
             />
           ) : (
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">

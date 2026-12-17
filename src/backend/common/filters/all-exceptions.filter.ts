@@ -38,6 +38,27 @@ function codeForStatus(status: number): string {
 }
 
 /**
+ * Содержат ли ошибки валидации поле `occupancy` (комнаты, API §16.7):
+ * запрет ручного указания занятости — бизнес-правило §7.4 ТЗ → 422,
+ * а не стандартный 400 за неизвестное поле (см. специальный случай ниже).
+ * ValidationPipe отдаёт details плоским списком строк («property occupancy
+ * should not exist»), поэтому проверяются и строки, и вложенные ValidationError.
+ */
+function mentionsOccupancy(details: unknown): boolean {
+  if (!Array.isArray(details)) return false;
+  return details.some((item) => {
+    if (typeof item === 'string') {
+      return /(^|\s)occupancy(\s|$)/.test(item) && item.includes('should not exist');
+    }
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as Record<string, unknown>;
+    if (rec.property === 'occupancy') return true;
+    if (Array.isArray(rec.children)) return mentionsOccupancy(rec.children);
+    return false;
+  });
+}
+
+/**
  * Единый формат ошибок: `{ error: { code, message, details? } }` (API §7).
  * Без stack traces и SQL в ответе (ТЗ §13.4).
  */
@@ -96,6 +117,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
           code = 'INTERNAL_ERROR';
           message = 'Внутренняя ошибка сервера';
       }
+    }
+
+    // Занятость комнаты вычисляется Backend'ом (ТЗ §7.4): ручное указание
+    // поля `occupancy` в DTO — 422 BUSINESS_RULE_VIOLATION (API §16.7),
+    // а не стандартный 400 за неизвестное поле.
+    if (status === 400 && details !== undefined && mentionsOccupancy(details)) {
+      status = HttpStatus.UNPROCESSABLE_ENTITY;
+      code = 'BUSINESS_RULE_VIOLATION';
+      message = 'Занятость вычисляется Backend\'ом и не может быть задана вручную.';
     }
 
     // Детали — только на сервере (лог), клиенту — без SQL и стеков

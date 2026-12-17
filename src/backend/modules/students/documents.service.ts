@@ -15,6 +15,11 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../../../shared/types/auth';
 import type { StudentDocumentItem } from '../../../shared/types/students';
 import type { UploadStudentDocumentDto } from './dto/upload-document.dto';
+// Общие проверки файлов вынесены в common/utils (Э5): единая логика с фото комнат.
+import { isSafeOriginalFileName, matchesMagicBytes } from '../../common/utils/file-validation';
+
+// Ре-экспорт для обратной совместимости (тесты импортируют отсюда).
+export { isSafeOriginalFileName, matchesMagicBytes };
 
 /** Лимит файла (R-D-36): png/jpeg/webp/pdf ≤ 10 МБ. */
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -28,48 +33,6 @@ const EXTENSION_BY_MIME: Record<string, string> = {
   'image/webp': '.webp',
   'application/pdf': '.pdf',
 };
-
-/**
- * Проверка сигнатуры файла по MIME (безопасность: declared type ≠ content → 400).
- * Возвращает true, если содержимое соответствует типу.
- */
-export function matchesMagicBytes(mime: string, bytes: Buffer): boolean {
-  switch (mime) {
-    case 'image/png':
-      return (
-        bytes.length >= 8 &&
-        bytes[0] === 0x89 &&
-        bytes[1] === 0x50 &&
-        bytes[2] === 0x4e &&
-        bytes[3] === 0x47 &&
-        bytes[4] === 0x0d &&
-        bytes[5] === 0x0a &&
-        bytes[6] === 0x1a &&
-        bytes[7] === 0x0a
-      );
-    case 'image/jpeg':
-      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    case 'image/webp':
-      return (
-        bytes.length >= 12 &&
-        bytes.toString('ascii', 0, 4) === 'RIFF' &&
-        bytes.toString('ascii', 8, 12) === 'WEBP'
-      );
-    case 'application/pdf':
-      return bytes.length >= 5 && bytes.toString('ascii', 0, 5) === '%PDF-';
-    default:
-      return false;
-  }
-}
-
-/** Имя файла не содержит путевых разделителей и «..» (ARCHITECTURE §6.6). */
-export function isSafeOriginalFileName(name: string): boolean {
-  if (!name || name.length > 200) return false;
-  if (name.includes('/') || name.includes('\\') || name.includes('..')) return false;
-  // eslint-disable-next-line no-control-regex
-  if (/[<>:"|?*\u0000-\u001f]/.test(name)) return false;
-  return true;
-}
 
 /** Абсолютный путь файла документов по относительному пути из БД. */
 export function resolveDocumentPath(relativePath: string): string {

@@ -270,7 +270,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | PATCH | `/dormitories/:id` | Обновить | A |
 
 - DTO: `{ name, address?, description? }`; ошибки: `409` имя занято, `404`.
-- Удаление — не предусмотрено (Q-ROOM-04).
+- Удаление — не предусмотрено (Q-ROOM-04, решение R-D-46: CRUD без Delete).
 
 ### 16.5. Buildings
 
@@ -312,7 +312,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | POST | `/rooms` | Создать | A |
 | GET | `/rooms/:id` | Карточка: данные, занятость, проживающие, фото, история заселений | A, C |
 | PATCH | `/rooms/:id` | Обновить (`number`, `capacity`, `roomType`, `condition`, `description`) | A |
-| POST | `/rooms/:id/photos` | Загрузка фото (multipart) | A |
+| POST | `/rooms/:id/photos` | Загрузка фото (JSON + base64, R-D-47) | A |
 | PATCH | `/rooms/:id/photos/:photoId` | Сделать главной `{ isMain: true }` | A |
 | DELETE | `/rooms/:id/photos/:photoId` | Удалить фото (ФС + запись) | A |
 
@@ -321,6 +321,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 - Успех `201` + объект комнаты (без вычисленной занятости; `occupancy` — в GET :id).
 - Ошибки: `409` номер на этаже; `400` capacity < 1; `422` нельзя выставить «занятость» вручную — поле не принимается в DTO (защита §7.4 ТЗ).
 - PATCH `condition`: только `AVAILABLE|MAINTENANCE|CLOSED` `[D1]`; при `MAINTENANCE/CLOSED` заселение будет отклоняться (§16.8).
+- Загрузка фото — JSON + base64 через IPC-мост (R-D-42/R-D-47), не multipart; лимиты R-D-36 (png/jpeg/webp ≤ 10 МБ).
 
 **GET `/rooms/:id`**
 ```json
@@ -328,7 +329,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
   "id": "uuid", "number": "101", "capacity": 4, "condition": "AVAILABLE",
   "occupancy": "PARTIALLY_OCCUPIED", "occupiedCount": 2,
   "residents": [ { "studentId": "uuid", "fullName": "Иванов Иван", "checkInDate": "2026-01-10" } ],
-  "photos": [ { "id": "uuid", "url": "storage://room-photos/…", "isMain": true } ],
+  "photos": [ { "id": "uuid", "filePath": "room-photos/<roomId>/<uuid>.jpg", "isMain": true } ],
   "recentAccommodations": [ { "…": "…" } ],
   "description": "…"
 } }
@@ -341,8 +342,11 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | POST | `/accommodations` | Заселение | A, C |
 | POST | `/accommodations/:id/checkout` | Выселение | A, C |
 | POST | `/accommodations/relocate` | Переселение | A, C |
+| POST | `/accommodations/:id/cancel` | Отмена заселения | A `[ПРИНЯТО: R-D-54]` |
 | GET | `/accommodations` | Список: `filter[status]`, `filter[studentId]`, `filter[roomId]`, `filter[buildingId]`, `dateFrom/To` (по check-in) | A, C |
 | GET | `/accommodations/:id` | Карточка | A, C |
+
+Права: COMMANDANT создаёт заселение, завершает активное, переселяет, просматривает историю; отмена — только ADMIN `[ТЗ §5.2, R-D-45/R-D-54]`. История по студенту/комнате — `GET /students/:id/accommodations` и `filter[studentId]`/`filter[roomId]` `[ТЗ §8.4]`.
 
 **POST `/accommodations` (заселение)** — см. также §18.1
 - DTO: `{ studentId, roomId, checkInDate }`
@@ -355,20 +359,36 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
   4. комната существует → `404`;
   5. не CLOSED → `422 ROOM_CLOSED`;
   6. не MAINTENANCE → `422 ROOM_MAINTENANCE`;
-  7. есть места (транзакция + `FOR UPDATE`) → `422 ROOM_FULL`;
-  8. дата корректна (не в будущем — `[ПРЕДПОЛОЖЕНИЕ: Q-ACC-01]`, не раньше создания — уточняется) → `400/422`.
-- Аудит: `ACCOMMODATION_CHECK_IN`.
+  7. есть места (транзакция + `FOR UPDATE`, подсчёт пересекающихся периодов `<> CANCELLED`) → `422 ROOM_FULL`;
+  8. дата корректна: `checkInDate ≤ сегодня` (нижней границы нет — перенос бумажной истории) `[ПРИНЯТО: R-D-51]` → иначе `400`; период не пересекается с предыдущим завершённым проживанием (`checkInDate` > его `checkOutDate`) `[ПРИНЯТО: R-D-55]` → иначе `409`.
+- Аудит: `ACCOMMODATION_CHECK_IN` (в транзакции, R-D-38).
 
 **POST `/accommodations/:id/checkout`**
-- DTO: `{ checkOutDate }`
-- Ошибки: `404`; `422` уже выселен/запись не ACTIVE; `400` `checkOutDate < checkInDate`.
-- Проверки: запись ACTIVE; дата ≥ checkInDate; пересчёт занятости (вычисляется автоматически).
+- DTO: `{ checkOutDate }` — только дата, без причины `[ПРИНЯТО: R-D-53]`.
+- Ошибки: `404`; `422` запись не ACTIVE (уже выселена/отменена); `400` `checkOutDate < checkInDate`.
+- Дата любая ≥ `checkInDate` (backdating разрешён, верхней границы нет) `[ПРИНЯТО: R-D-52]`; пересчёт занятости — вычисляется автоматически.
 - Аудит: `ACCOMMODATION_CHECK_OUT`. Физического удаления нет `[ТЗ §8.2]`.
 
 **POST `/accommodations/relocate`** — §18.3
 - DTO: `{ studentId, newRoomId, date }`
-- Одна транзакция: checkout старой + check-in новой (все проверки заселения) `[ТЗ §8.3]`.
-- Ошибки: как у заселения; `422` нет активного проживания у студента.
+- Семантика даты `[ПРИНЯТО: R-D-55]`: новая запись `checkInDate = date` (первый день в новой комнате), старая `checkOutDate = date − 1` (последний день в старой) — периоды не пересекаются (EXCLUDE), день `date` относится к новой комнате (R-D-19, без двойного счёта).
+- Одна транзакция: завершение старой + check-in новой (все проверки заселения, кроме №3 — заменяется проверкой активного проживания) `[ТЗ §8.3]`.
+- Ошибки: `404` студент/комната; `422` нет активного проживания; `422` новые `ROOM_CLOSED`/`ROOM_MAINTENANCE`/`ROOM_FULL`; `422` `date ≤ checkInDate` текущего проживания — переселение в день заселения или раньше (граница R-D-55); `400` `date > сегодня` (дата в будущем); `400` `newRoomId` совпадает с текущей комнатой.
+- Аудит: `ACCOMMODATION_RELOCATE` — одна запись с обеими записями проживания.
+
+**POST `/accommodations/:id/cancel`** — `[ПРИНЯТО: R-D-54]`
+- DTO не нужен (тело пустое).
+- Только ADMIN; COMMANDANT → `403`. Успех `200`: `{ "data": { …, "status": "CANCELLED", "checkOutDate": null } }`.
+- `ACTIVE → CANCELLED` **без заполнения `checkOutDate`**; `404` записи; `422` запись не ACTIVE.
+- CANCELLED ≠ выселение: проживание не закрывается датой выезда, запись не участвует в EXCLUDE и подсчёте вместимости, активность студента снимается частичным UNIQUE.
+- Аудит: `ACCOMMODATION_CANCEL`.
+
+**GET `/accommodations` (список/история)**
+- Query общие: `page`, `limit`, `sort` (белые списки: `checkInDate`, `checkOutDate`, `createdAt`, `status`) + фильтры выше; `dateFrom`/`dateTo` — по `checkInDate`.
+- Ответ: `{ data: [...], meta }` — поля: `id`, `studentId`, `fullName`, `roomId`, `roomNumber`, `floorNumber`, `buildingId`, `buildingName`, `checkInDate`, `checkOutDate`, `status`, `createdBy`, `createdAt`.
+- Каждая запись содержит и завершённые, и отменённые (история) — фильтр `filter[status]` (по умолчанию без фильтра).
+
+**GET `/accommodations/:id`** — карточка записи (те же поля + `updatedAt`; `updatedBy` отсутствует — в БД поля нет, DATABASE_DESIGN §8.10).
 
 ### 16.9. Tariffs
 
@@ -592,45 +612,46 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | 46 | POST | `/accommodations/relocate` | A, C | Accommodations |
 | 47 | GET | `/accommodations` | A, C | Accommodations |
 | 48 | GET | `/accommodations/:id` | A, C | Accommodations |
-| 49 | GET | `/tariffs` | A, C | Tariffs |
-| 50 | POST | `/tariffs` | A | Tariffs |
-| 51 | GET | `/tariffs/:id` | A, C | Tariffs |
-| 52 | PATCH | `/tariffs/:id` | A | Tariffs |
-| 53 | GET | `/charges` | A, C | Charges |
-| 54 | POST | `/charges` | A | Charges |
-| 55 | GET | `/charges/:id` | A, C | Charges |
-| 56 | POST | `/charges/generate` | A | Charges |
-| 57 | GET | `/payments` | A, C | Payments |
-| 58 | POST | `/payments` | A, C | Payments |
-| 59 | GET | `/payments/:id` | A, C | Payments |
-| 60 | POST | `/payments/:id/cancel` | A | Payments |
-| 61 | GET | `/financial-adjustments` | A | Fin. Adj. |
-| 62 | POST | `/financial-adjustments` | A | Fin. Adj. |
-| 63 | GET | `/financial-adjustments/:id` | A | Fin. Adj. |
-| 64 | GET | `/finance-periods` | A, C | Fin. Periods |
-| 65 | POST | `/finance-periods/:year/:month/close` | A | Fin. Periods |
-| 66 | POST | `/finance-periods/:year/:month/reopen` | A | Fin. Periods |
-| 67 | GET | `/dashboard/summary` | A, C | Dashboard |
-| 68 | GET | `/dashboard/charts` | A, C | Dashboard |
-| 69 | GET | `/dashboard/recent` | A, C | Dashboard |
-| 70 | GET | `/reports/students` | A, C* | Reports |
-| 71 | GET | `/reports/rooms` | A, C* | Reports |
-| 72 | GET | `/reports/accommodations` | A, C* | Reports |
-| 73 | GET | `/reports/finance` | A | Reports |
-| 74 | GET | `/reports/:scope/export` | A, C* | Reports |
-| 75 | GET | `/audit-logs` | A | Audit |
-| 76 | GET | `/backups` | A | Backups |
-| 77 | POST | `/backups` | A | Backups |
-| 78 | GET | `/backups/:id` | A | Backups |
-| 79 | POST | `/backups/:id/restore` | A | Backups |
-| 80 | DELETE | `/backups/:id` | A | Backups |
-| 81 | GET | `/settings` | A | Settings |
-| 82 | GET | `/settings/:key` | A | Settings |
-| 83 | PATCH | `/settings/:key` | A | Settings |
-| 84 | GET | `/setup/status` | — | Setup |
-| 85 | POST | `/setup/first-admin` | — | Setup |
+| 49 | POST | `/accommodations/:id/cancel` | A (R-D-54) | Accommodations |
+| 50 | GET | `/tariffs` | A, C | Tariffs |
+| 51 | POST | `/tariffs` | A | Tariffs |
+| 52 | GET | `/tariffs/:id` | A, C | Tariffs |
+| 53 | PATCH | `/tariffs/:id` | A | Tariffs |
+| 54 | GET | `/charges` | A, C | Charges |
+| 55 | POST | `/charges` | A | Charges |
+| 56 | GET | `/charges/:id` | A, C | Charges |
+| 57 | POST | `/charges/generate` | A | Charges |
+| 58 | GET | `/payments` | A, C | Payments |
+| 59 | POST | `/payments` | A, C | Payments |
+| 60 | GET | `/payments/:id` | A, C | Payments |
+| 61 | POST | `/payments/:id/cancel` | A | Payments |
+| 62 | GET | `/financial-adjustments` | A | Fin. Adj. |
+| 63 | POST | `/financial-adjustments` | A | Fin. Adj. |
+| 64 | GET | `/financial-adjustments/:id` | A | Fin. Adj. |
+| 65 | GET | `/finance-periods` | A, C | Fin. Periods |
+| 66 | POST | `/finance-periods/:year/:month/close` | A | Fin. Periods |
+| 67 | POST | `/finance-periods/:year/:month/reopen` | A | Fin. Periods |
+| 68 | GET | `/dashboard/summary` | A, C | Dashboard |
+| 69 | GET | `/dashboard/charts` | A, C | Dashboard |
+| 70 | GET | `/dashboard/recent` | A, C | Dashboard |
+| 71 | GET | `/reports/students` | A, C* | Reports |
+| 72 | GET | `/reports/rooms` | A, C* | Reports |
+| 73 | GET | `/reports/accommodations` | A, C* | Reports |
+| 74 | GET | `/reports/finance` | A | Reports |
+| 75 | GET | `/reports/:scope/export` | A, C* | Reports |
+| 76 | GET | `/audit-logs` | A | Audit |
+| 77 | GET | `/backups` | A | Backups |
+| 78 | POST | `/backups` | A | Backups |
+| 79 | GET | `/backups/:id` | A | Backups |
+| 80 | POST | `/backups/:id/restore` | A | Backups |
+| 81 | DELETE | `/backups/:id` | A | Backups |
+| 82 | GET | `/settings` | A | Settings |
+| 83 | GET | `/settings/:key` | A | Settings |
+| 84 | PATCH | `/settings/:key` | A | Settings |
+| 85 | GET | `/setup/status` | — | Setup |
+| 86 | POST | `/setup/first-admin` | — | Setup |
 
-`C*` — предположение до Q-USER-02 (по Q-USER-01 решение принято — R-D-39). Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04).
+`C*` — предположение до Q-USER-02 (по Q-USER-01 решение принято — R-D-39). Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04, решение R-D-46).
 
 ---
 
@@ -638,18 +659,18 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 ### 18.1. Заселение
 
-1. Валидация DTO → 2. `GET` студента/комнаты (404) → 3. статусы (422) → 4. транзакция: `SELECT room FOR UPDATE` → подсчёт активных → 5. INSERT (`ON CONFLICT` по частичному индексу → 409) → 6. COMMIT → 7. AuditLog → 8. `201`.
+1. Валидация DTO → 2. `GET` студента/комнаты (404) → 3. статусы (422: архив, активное заселение — 409, CLOSED, MAINTENANCE) → 4. транзакция: `SELECT room FOR UPDATE` → подсчёт периодов `<> CANCELLED`, пересекающихся с новым (422 `ROOM_FULL`) → 5. дата: `checkInDate ≤ сегодня` (400, R-D-51) и `> checkOutDate` предыдущего завершённого проживания (409, R-D-55) → 6. INSERT (`ON CONFLICT` по частичному индексу → 409) → 7. AuditLog (`logInTx` — атомарно с изменением, R-D-38) → 8. COMMIT → 9. `201`.
 - Сбой на любом шаге — откат (нет частичных записей).
 
 ### 18.2. Выселение
 
-1. Найти ACTIVE-запись (404/422) → 2. дата ≥ checkIn (400) → 3. UPDATE status/completion → 4. AuditLog → 5. `200`.
+1. Найти ACTIVE-запись (404/422) → 2. дата ≥ checkIn (400); дата любая, включая прошлые (R-D-52), без причины (R-D-53) → 3. UPDATE status/checkOutDate (в транзакции) → 4. AuditLog → 5. `200`.
 - История сохраняется, запись не удаляется `[ТЗ §8.2]`.
 
 ### 18.3. Переселение
 
-1. Найти активное проживание студента (422, если нет) → 2. транзакция: `FOR UPDATE` старая комната + новая → 3. checkout старой (сейчас) → 4. check-in новой (все проверки §18.1) → 5. COMMIT → 6. AuditLog `ACCOMMODATION_RELOCATE` (обе записи) → 7. `201`.
-- Обе записи проживания сохраняются `[ТЗ §18]`.
+1. Найти активное проживание студента (404 студент; 422, если нет) → 2. `400`, если `newRoomId` = текущая комната → 3. транзакция: `FOR UPDATE` обеих комнат (фиксированный порядок — анти-deadlock) → проверки новой комнаты (404/422 `ROOM_CLOSED`/422 `ROOM_MAINTENANCE`) → вместимость (422 `ROOM_FULL`) → даты: `date ≤ сегодня` (400), `date > checkInDate` старой записи (422, R-D-55) → 4. завершение старой: `checkOutDate = date − 1`, статус `COMPLETED` (WHERE `status = ACTIVE`, иначе 422) → 5. INSERT новой: `checkInDate = date`, статус `ACTIVE` → 6. AuditLog `ACCOMMODATION_RELOCATE` (обе записи, `logInTx`) → 7. COMMIT → 8. `201`.
+- Обе записи проживания сохраняются `[ТЗ §18]`; периоды не пересекаются — EXCLUDE, день `date` относится к новой комнате `[R-D-55, R-D-19]`.
 
 ### 18.4. Создание начислений (авто)
 
@@ -690,7 +711,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 | Операция | Транзакция | Идемпотентность |
 |---|---|---|
-| Заселение/выселение/переселение | Обязательна (§16.8, §18.1–18.3) | Частичный UNIQUE + проверки |
+| Заселение/выселение/переселение/отмена | Обязательна (§16.8, §18.1–18.3) | Частичный UNIQUE + проверки |
 | Платёж | Обязательна | `Idempotency-Key` (обязателен) |
 | Ручное начисление | Обязательна | `Idempotency-Key` |
 | Генерация начислений | Обязательна (на период) | UNIQUE AUTO-записей; повтор — created=0 |
@@ -709,15 +730,15 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 ## 21. Работа с фотографиями и файлами
 
-**Загрузка** (`POST /rooms/:id/photos`, `POST /students/:id/documents`):
-- `Content-Type: multipart/form-data`, поле `file`; опц. `isMain`.
-- Путь: Renderer → IPC `files.upload` → Main (чтение файла) → HTTP multipart к Backend → Backend валидирует тип/размер, генерирует UUID-имя, пишет в `storage/...`, создаёт запись → `201` с метаданными.
-- Лимиты: размер — Q-DOC-03 (предположение 10 МБ); типы: изображения png/jpeg/webp; документы — pdf/png/jpeg (предположение).
-- Ошибки: `413`, `400` неверный тип, `404`.
+**Загрузка** (`POST /rooms/:id/photos`, `POST /students/:id/documents`) — единый механизм (R-D-42/R-D-47):
+- Транспорт: JSON `{ originalFileName, mimeType, data (base64), isMain?, description? }` через IPC `request` (Renderer → Main → HTTP JSON к Backend); multipart не используется.
+- Путь: Backend валидирует тип/размер (R-D-36: изображения png/jpeg/webp ≤ 10 МБ; документы pdf/png/jpeg ≤ 10 МБ), проверяет сигнатуру, генерирует UUID-имя, пишет в `storage/...`, создаёт запись → `201` с метаданными.
+- Лимиты применяются и на Backend, и при выборе файла на Frontend (R-D-50).
+- Ошибки: `413` (превышен размер), `400` неверный тип/сигнатура/имя, `404`.
 
 **Скачивание/экспорт:** §18.8; Renderer не имеет прямого доступа к ФС.
 
-**URL изображений:** не отдаём абсолютных путей; клиент получает `filePath`/`photoId`, а рендер изображения — через IPC `files.read` (Main читает и возвращает data URL/blob) `[ПРЕДПОЛОЖЕНИЕ: Q-DOC-04 — механизм отдачи бинарей]`.
+**URL изображений:** не отдаём абсолютных путей; клиент получает `filePath`/`photoId`, а рендер изображения — через IPC `files.read` (Main читает и возвращает data URL) — R-D-42 (DECIDED 15.12.2026).
 
 ## 22. Взаимодействие Frontend с Backend
 

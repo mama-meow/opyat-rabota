@@ -1,11 +1,15 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { Student } from '@prisma/client';
+import { toIsoDate } from '../../common/utils/date';
 import {
   COMMANDANT_STUDENT_EDITABLE_FIELDS,
   type StudentFinancialSummary,
   type StudentRoomRef,
   type StudentView,
 } from '../../../shared/types/students';
+
+// Общая утилита дат (общие для студентов/заселений) — реэкспорт для совместимости
+export { toIsoDate } from '../../common/utils/date';
 
 /** Код роли (без импорта constants — достаточно локального типа). */
 type RoleCode = 'ADMIN' | 'COMMANDANT';
@@ -32,14 +36,6 @@ export function toStudentView(student: Student): StudentView {
     createdAt: student.createdAt.toISOString(),
     updatedAt: student.updatedAt.toISOString(),
   };
-}
-
-/** DateTime @db.Date → `YYYY-MM-DD` (без сдвига часовых поясов). */
-export function toIsoDate(date: Date): string {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(date.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
 }
 
 /**

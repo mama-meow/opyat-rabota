@@ -48,6 +48,15 @@ export function isCheckViolation(e: unknown): boolean {
 }
 
 /**
+ * RAISE `ROOM_CAPACITY_EXCEEDED` из отложенного `trg_room_capacity`
+ * (последний рубеж вместимости, срабатывает на COMMIT) — сигнал
+ * отклонить операцию как «нет свободных мест» (422), а не 500.
+ */
+export function isRoomCapacityExceeded(e: unknown): boolean {
+  return codeOf(e) === 'P0001' && /^ROOM_CAPACITY_EXCEEDED\b/.test(messageOf(e));
+}
+
+/**
  * Преобразует ошибку БД в HTTP-исключение. Для неизвестных ошибок —
  * пробрасывает исходное исключение.
  */

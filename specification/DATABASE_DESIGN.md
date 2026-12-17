@@ -296,7 +296,7 @@ CHECK: `ck_room_capacity_positive`.
 | **studentId** | UUID | нет | — | **FK** → `Student.id` ON DELETE RESTRICT |
 | **roomId** | UUID | нет | — | **FK** → `Room.id` ON DELETE RESTRICT |
 | **checkInDate** | DATE | нет | — | Не NULL; валидация «корректна ли дата» `[ТЗ §8.1]` |
-| **checkOutDate** | DATE | да | NULL | NULL = активно; при заполнении ≥ checkInDate (`ck_accommodation_dates_order`) |
+| **checkOutDate** | DATE | да | NULL | NULL = активно либо отменено (`CANCELLED`, не заполняется — R-D-54); при заполнении ≥ checkInDate (`ck_accommodation_dates_order`) |
 | **status** | enum `AccommodationStatus` | нет | `ACTIVE` | `ACTIVE` \| `COMPLETED` \| `CANCELLED` `[ПРИНЯТО: R-D-31]` |
 | **createdBy** | UUID | нет | — | **FK** → `User.id` ON DELETE RESTRICT |
 | **createdAt** | TIMESTAMPTZ | нет | `now()` | — |
@@ -311,6 +311,7 @@ CHECK: `ck_room_capacity_positive`.
 
 CHECK: `ck_accommodation_dates_order` — `checkOutDate IS NULL OR checkOutDate >= checkInDate`.
 **EXCLUDE** `excl_accommodation_overlap` (btree_gist): `daterange(checkInDate, checkOutDate + 1, '[)') WITH &&` для одного `studentId`, где `status <> 'CANCELLED'` — запрет пересечения периодов проживания (дни заселения/выселения включены, R-D-19).
+Следствие для переселения `[ПРИНЯТО: R-D-55]`: дата `D` — первый день в новой комнате (`checkInDate = D`), у старой записи `checkOutDate = D − 1` — периоды не пересекаются, день `D` относится к новой комнате (R-D-19, без двойного счёта); `D ≤ checkInDate` старой записи — отказ `422` на уровне приложения.
 Вместимость: отложенный constraint-триггер `trg_room_capacity` — при COMMIT сумма незавершённых заселений комнаты ≤ `Room.capacity` (§10.2).
 Физическое удаление записей не предусмотрено (история) `[ТЗ §8.2]`.
 
@@ -800,7 +801,7 @@ erDiagram
 
 ## 12. История изменений и AuditLog
 
-- Каждая мутация из перечня `[ТЗ §12]`: STUDENT_CREATE/UPDATE/ARCHIVE/RESTORE, ACCOMMODATION_CHECK_IN/OUT/RELOCATE, ROOM_CREATE/UPDATE, CHARGE_CREATE/AUTO_GENERATE, PAYMENT_REGISTER/CANCEL, ADJUSTMENT_CREATE, TARIFF_CREATE/UPDATE, USER_*, BACKUP_*, SETTINGS_UPDATE, BUILDING_*/FLOOR_*.
+- Каждая мутация из перечня `[ТЗ §12]`: STUDENT_CREATE/UPDATE/ARCHIVE/RESTORE, ACCOMMODATION_CHECK_IN/OUT/RELOCATE/CANCEL (CANCEL — без ТЗ, R-D-54), ROOM_CREATE/UPDATE, CHARGE_CREATE/AUTO_GENERATE, PAYMENT_REGISTER/CANCEL, ADJUSTMENT_CREATE, TARIFF_CREATE/UPDATE, USER_*, BACKUP_*, SETTINGS_UPDATE, BUILDING_*/FLOOR_*.
 - Запись: `userId`, `action`, `entityType`, `entityId`, `timestamp`, `previousValues` (до), `newValues` (после), `description`.
 - Запрет паролей, секретов и избыточных ПДн в значениях `[ТЗ §12]`: интерцептор применяет deny-list полей (`passwordHash`, `tokenVersion`…).
 - API: только чтение (ADMIN) — без POST/PATCH/DELETE `[ПРИНЯТО]`.

@@ -9,8 +9,7 @@
 - **Desktop:** Electron + TypeScript
 - **Frontend:** React + Vite + Tailwind CSS + shadcn/ui + React Router + TanStack Query
 - **Backend:** NestJS + Prisma (PostgreSQL 18, схемы `public` и `finance`)
-- **Пароли:** bcryptjs (решение Q-TECH-01/R-D-11)
-
+- **Пароли:** bcryptjs (решение Q-TECH-01/R-D-11) 
 ## Требования
 
 - Node.js 20+

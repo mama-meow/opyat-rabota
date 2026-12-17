@@ -7,6 +7,11 @@ import { PlaceholderPage } from '../pages/PlaceholderPage';
 import { SetupPage } from '../pages/SetupPage';
 import { StudentsPage } from '../pages/Students/StudentsPage';
 import { StudentCardPage } from '../pages/Students/StudentCardPage';
+import { StructuresPage } from '../pages/Buildings/StructuresPage';
+import { DormitoryCardPage } from '../pages/Buildings/DormitoryCardPage';
+import { BuildingPage } from '../pages/Buildings/BuildingPage';
+import { RoomCardPage } from '../pages/Buildings/RoomCardPage';
+import { AccommodationsPage } from '../pages/Accommodation/AccommodationsPage';
 
 function LoadingScreen() {
   return (
@@ -51,8 +56,11 @@ export function AppRoutes() {
         <Route path="/" element={<HomePage />} />
         <Route path="/students" element={<StudentsPage />} />
         <Route path="/students/:id" element={<StudentCardPage />} />
-        <Route path="/rooms" element={<PlaceholderPage title="Корпуса и комнаты" />} />
-        <Route path="/accommodations" element={<PlaceholderPage title="Заселение" />} />
+        <Route path="/rooms" element={<StructuresPage />} />
+        <Route path="/rooms/dormitories/:id" element={<DormitoryCardPage />} />
+        <Route path="/rooms/buildings/:id" element={<BuildingPage />} />
+        <Route path="/rooms/rooms/:id" element={<RoomCardPage />} />
+        <Route path="/accommodations" element={<AccommodationsPage />} />
         <Route path="/finance" element={<PlaceholderPage title="Финансы" />} />
         <Route path="/reports" element={<PlaceholderPage title="Отчёты" />} />
         <Route path="/users" element={<PlaceholderPage title="Пользователи" />} />

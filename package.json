@@ -75,7 +75,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "verify:stage2": "node scripts/verify-stage2.mjs",
     "verify:stage3": "npm run build:backend && node scripts/verify-stage3.mjs",
-    "verify:stage4": "npm run build:backend && node scripts/verify-stage4.mjs"
+    "verify:stage4": "npm run build:backend && node scripts/verify-stage4.mjs",
+    "verify:stage5": "npm run build:backend && node scripts/verify-stage5.mjs",
+    "verify:stage6": "npm run build:backend && node scripts/verify-stage6.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
