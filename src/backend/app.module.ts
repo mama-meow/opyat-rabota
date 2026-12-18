@@ -14,6 +14,15 @@ import { BuildingsModule } from './modules/buildings/buildings.module';
 import { FloorsModule } from './modules/floors/floors.module';
 import { RoomsModule } from './modules/rooms/rooms.module';
 import { AccommodationsModule } from './modules/accommodations/accommodations.module';
+import { IdempotencyModule } from './common/idempotency/idempotency.module';
+import { TariffsModule } from './modules/tariffs/tariffs.module';
+import { ChargesModule } from './modules/charges/charges.module';
+import { PaymentsModule } from './modules/payments/payments.module';
+import { FinancialAdjustmentsModule } from './modules/financial-adjustments/financial-adjustments.module';
+import { FinancePeriodsModule } from './modules/finance-periods/finance-periods.module';
+import { FinanceAnalyticsModule } from './modules/finance/finance-analytics.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { ReportsModule } from './modules/reports/reports.module';
 
 /**
  * Глобальные guard'ы (API §10): JwtAuthGuard — каждый маршрут, кроме
@@ -33,6 +42,15 @@ import { AccommodationsModule } from './modules/accommodations/accommodations.mo
     RoomsModule,
     AccommodationsModule,
     SetupModule,
+    IdempotencyModule,
+    TariffsModule,
+    ChargesModule,
+    PaymentsModule,
+    FinancialAdjustmentsModule,
+    FinancePeriodsModule,
+    FinanceAnalyticsModule,
+    DashboardModule,
+    ReportsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },

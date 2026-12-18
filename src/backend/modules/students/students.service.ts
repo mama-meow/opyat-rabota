@@ -12,7 +12,6 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../../../shared/types/auth';
 import type {
   FinancialHistory,
-  FinancialHistoryItem,
   PageMeta,
   StudentAccommodationItem,
   StudentCard,
@@ -25,9 +24,9 @@ import type { ListStudentsQueryDto } from './dto/list-students.query';
 import type { CreateStudentDto } from './dto/create-student.dto';
 import type { UpdateStudentDto } from './dto/update-student.dto';
 import {
-  adjustmentDebtEffect,
   assertPatchAllowed,
   computeFinancialSummary,
+  financialHistoryItems,
   roomRefFromAccommodation,
   toCents,
   toIsoDate,
@@ -55,14 +54,6 @@ const SORTABLE_FIELDS = new Set([
   'status',
   'birthDate',
 ]);
-
-const ADJUSTMENT_LABELS: Record<string, string> = {
-  CHARGE_CORRECTION: 'Корректировка начисления',
-  PAYMENT_CANCELLATION: 'Отмена платежа',
-  REFUND: 'Возврат',
-  WRITE_OFF: 'Списание',
-  PAYMENT_REALLOCATION: 'Перераспределение',
-};
 
 function filterValue(query: ListStudentsQueryDto, key: 'status' | 'living' | 'buildingId'): string | undefined {
   const flat = query[`filter[${key}]`];
@@ -455,7 +446,7 @@ export class StudentsService {
     };
   }
 
-  /** GET /students/:id/charges — реальные данные таблицы (пусто до Э7). */
+  /** GET /students/:id/charges — реальные данные таблицы (этап Э7: данные модуля начислений). */
   async listCharges(id: string): Promise<{ data: StudentChargeItem[] }> {
     await this.mustExist(id);
     const rows = await this.prisma.charge.findMany({
@@ -478,7 +469,7 @@ export class StudentsService {
     };
   }
 
-  /** GET /students/:id/payments — реальные данные таблицы (пусто до Э7). */
+  /** GET /students/:id/payments — реальные данные таблицы (этап Э7: данные модуля платежей). */
   async listPayments(id: string): Promise<{ data: StudentPaymentItem[] }> {
     await this.mustExist(id);
     const rows = await this.prisma.payment.findMany({
@@ -501,7 +492,9 @@ export class StudentsService {
 
   /**
    * GET /students/:id/financial-history — формула строго по
-   * DATABASE_DESIGN §11.4 (уточнение к Э4, без изменений).
+   * DATABASE_DESIGN §11.4 [R-D-64]: Долг = Σ charge_effective −
+   * Σ Payment(POSTED) + Σ REFUND; отменённые платежи и корректировки
+   * PAYMENT_CANCELLATION/PAYMENT_REALLOCATION в долг не входят.
    */
   async financialHistory(
     id: string,
@@ -534,34 +527,7 @@ export class StudentsService {
 
     const summary = computeFinancialSummary(charges, payments, adjustments);
 
-    const items: FinancialHistoryItem[] = [
-      ...charges.map((row) => ({
-        kind: 'CHARGE' as const,
-        id: row.id,
-        date: toIsoDate(row.periodStart),
-        amount: row.amount.toFixed(2),
-        debtEffect: '+' as const,
-        label: row.reason
-          ? `Начисление: ${row.tariffNameSnapshot} (${row.reason})`
-          : `Начисление: ${row.tariffNameSnapshot}`,
-      })),
-      ...payments.map((row) => ({
-        kind: 'PAYMENT' as const,
-        id: row.id,
-        date: toIsoDate(row.paymentDate),
-        amount: row.amount.toFixed(2),
-        debtEffect: '-' as const,
-        label: `Платёж (${row.method})`,
-      })),
-      ...adjustments.map((row) => ({
-        kind: 'ADJUSTMENT' as const,
-        id: row.id,
-        date: toIsoDate(row.adjustmentDate),
-        amount: row.amount.toFixed(2),
-        debtEffect: adjustmentDebtEffect(row.type),
-        label: ADJUSTMENT_LABELS[row.type] ?? row.type,
-      })),
-    ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const items = financialHistoryItems(charges, payments, adjustments);
 
     return {
       data: {

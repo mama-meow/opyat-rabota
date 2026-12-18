@@ -30,7 +30,7 @@
 | LAN | `http://<IP-сервера>:3200/api/v1` |
 
 - Версия в пути (`v1`); несовместимые изменения — новая версия.
-- `GET /api/v1/health` — без аутентификации (см. §16.19).
+- `GET /api/v1/health` — без аутентификации (см. §16.20).
 
 ## 4. Формат JSON
 
@@ -205,8 +205,8 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | POST | `/students/:id/archive` | Архивировать; активное заселение → `409` (R-D-40) | A |
 | POST | `/students/:id/restore` | Восстановить | A |
 | GET | `/students/:id/accommodations` | История проживания | A, C |
-| GET | `/students/:id/charges` | Начисления (реальные данные; пусто до Э7) | A, C |
-| GET | `/students/:id/payments` | Платежи (реальные данные; пусто до Э7) | A, C |
+| GET | `/students/:id/charges` | Начисления (реальные данные) | A, C |
+| GET | `/students/:id/payments` | Платежи (реальные данные) | A, C |
 | GET | `/students/:id/financial-history` | Сводная фин. история + долг (формула §11.4 БД) | A, C |
 | GET | `/students/:id/documents` | Документы (список метаданных) | A, C |
 | POST | `/students/:id/documents` | Загрузить документ (JSON + base64, R-D-42) | **A** |
@@ -258,7 +258,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
   "items": [ { "kind": "CHARGE", "date": "2026-01-01", "amount": "3000.00", "…": "…" } ]
 } }
 ```
-- Долг — строго по формуле `DATABASE_DESIGN.md` §11.4 (без изменений). До Э7 данные пусты — это реальное состояние таблиц, не заглушка.
+- Долг — строго по формуле `DATABASE_DESIGN.md` §11.4 без двойного учёта `[R-D-64]`: сводка (`totalCharged`, `totalPaid`, `totalAdjustments`, `debt`) всегда **за всё время**; `dateFrom/dateTo` фильтруют только элементы истории `items` `[R-D-58]`.
 
 ### 16.4. Dormitories
 
@@ -420,13 +420,14 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 - Аудит: `CHARGE_CREATE`.
 
 **POST `/charges/generate`**
-- DTO: `{ year, month }` (или `periodStart/periodEnd`)
+- DTO: `{ year, month }` (календарный месяц)
 - Успех `200`:
 ```json
 { "data": { "period": "2026-09", "created": 42, "skipped": 3, "chargeIds": ["…"] } }
 ```
-- Проверки: только `ADMIN`; период OPEN; студенты с активным проживанием в периоде; тариф по §11.5 БД (алгоритм — R-D-21); частичный UNIQUE → `skipped` при дублях (идемпотентный повтор) `[ТЗ §9.2]`.
-- Ошибки: `422 PERIOD_CLOSED`; `422 NO_TARIFF_APPLICABLE` (если нет тарифа); `409` при `Idempotency-Key` конфликте.
+- Проверки: только `ADMIN`; **только завершённые календарные месяцы** (`месяц < текущего`), иначе `422` (R-D-60); период OPEN; студенты с активным проживанием в периоде (по каждому проживанию отдельно — при переселении день не считается дважды, R-D-19); тариф по §11.5 БД (алгоритм — R-D-21, снимки тарифа и суммы); пропорция — `Setting finance.partialMonthPolicy` (R-D-19/R-D-62); частичный UNIQUE → `skipped` при дублях (идемпотентный повтор) `[ТЗ §9.2]`.
+- Транзакционная целостность: одна транзакция на период; при отсутствии тарифа для кого-то из подходящих — полный откат (`422`, без частичных начислений); повторный запуск после исправления создаёт записи без дублей (R-D-60).
+- Ошибки: `422` месяц не завершён; `422 PERIOD_CLOSED`; `422 NO_TARIFF_APPLICABLE` (если нет тарифа).
 
 ### 16.11. Payments
 
@@ -445,7 +446,8 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
   "paymentMethod": "CASH", "relatedPeriodStart": "2026-09-01" }
 ```
 - Успех `201`: `{ "data": { "id": "uuid", "status": "POSTED", "amount": "2000.00", "allocations": [ { "chargeId": "uuid", "amount": "2000.00" } ] } }`
-- Проверки: студент существует/не архивирован `[ПРИНЯТО: R-D-30]`; amount > 0; период не закрыт (для привязки); аллокация ≤ amount и ≤ остатка начисления; FIFO при авто-аллокации (если `allocations` не передан) — R-D-20.
+- Проверки: студент существует/не архивирован `[ПРИНЯТО: R-D-30]`; amount > 0; период не закрыт (для привязки); аллокация ≤ amount и ≤ остатка начисления; FIFO при авто-аллокации (если `allocations` не передан) — R-D-20/R-D-63.
+- `allocations` (ручной выбор начислений) — **только ADMIN**; для COMMANDANT маршрут с `allocations` → `403` (R-D-59/R-D-63); C всегда получает авто-FIFO.
 - Идемпотентность: `Idempotency-Key` обязателен.
 - Ошибки: `400`, `404`, `422` (закрытый период, превышение остатка), `409 IDEMPOTENCY_CONFLICT`.
 - COMMANDANT: доступ по ТЗ §5.2 «Регистрация платежей» `[ТЗ]`.
@@ -453,7 +455,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 **POST `/payments/:id/cancel`**
 - DTO: `{ reason }`
-- Транзакция: INSERT `FinancialAdjustment(type=PAYMENT_CANCELLATION, paymentId, amount=payment.amount)` + UPDATE `Payment.status=REVERSED` `[ПРИНЯТО §11.3 БД]`.
+- Транзакция: INSERT `FinancialAdjustment(type=PAYMENT_CANCELLATION, paymentId, amount=payment.amount)` + UPDATE `Payment.status=REVERSED` + отмена активных аллокаций платежа (`→ CANCELLED`, constraint-триггер требует `0` активных аллокаций у REVERSED) `[ПРИНЯТО §11.3 БД]`; в сумму долга корректировка отдельно не входит — эффект через статус платежа (защита от двойного учёта, R-D-64).
 - Только A `[ТЗ §5.2: C нет удаления финансовых операций]`; ошибки: `404`, `422` уже отменён, `422` период закрыт.
 - Аудит: `PAYMENT_CANCEL`.
 
@@ -468,6 +470,8 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 - DTO: `{ studentId, type, amount, chargeId?, paymentId?, reason, adjustmentDate }`
 - Типы: `CHARGE_CORRECTION | PAYMENT_CANCELLATION | REFUND | WRITE_OFF | PAYMENT_REALLOCATION` (набор — Q-FIN-10).
 - Проверки: ссылки согласованы с типом (`CHARGE_CORRECTION` → chargeId обязателен); сумма > 0; период не закрыт; операции неизменяемы (PATCH/DELETE нет).
+- Побочные эффекты по типам (R-D-65): `PAYMENT_CANCELLATION` — эквивалент отмены платежа (`amount` = сумма платежа, `REVERSED`, аллокации → `CANCELLED`); `REFUND` ≤ доступной суммы платежа + снятие активных аллокаций платежа на сумму возврата (с последних начислений; частичное уменьшение либо `CANCELLED`, без удаления — инвариант R-D-20 `Σ активных аллокаций ≤ payment_available`); `CHARGE_CORRECTION`/`WRITE_OFF` ≤ непогашенного остатка начисления; `PAYMENT_REALLOCATION` — отмена старых активных аллокаций платежа на `amount` + новая активная аллокация на `chargeId` (принадлежит тому же студенту).
+- Последний рубеж — constraint-триггеры БД (`ALLOCATIONS_EXCEED_*` → `422`).
 - Идемпотентность: `Idempotency-Key` обязателен. Аудит: `ADJUSTMENT_CREATE`.
 
 ### 16.13. Finance Periods
@@ -478,10 +482,30 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | POST | `/finance-periods/:year/:month/close` | Закрыть период | A |
 | POST | `/finance-periods/:year/:month/reopen` | Открыть повторно | A |
 
-- Ошибки: `404` периода нет (при close — создаётся/или 404 — [ПРЕДПОЛОЖЕНИЕ: создаётся автоматически]); `422` уже закрыт/открыт; при закрытии — запрет последующих начислений/платежей/корректировок в периоде (проверка в §16.10–12).
+- `close`: периода нет — создаётся OPEN и сразу закрывается (get-or-create, R-D-18); уже закрыт → `422`; при закрытии — запрет последующих начислений/платежей/корректировок в периоде (проверка в §16.10–12).
+- `reopen`: только ADMIN (R-D-18), уже открыт → `422`.
+- Аудит: `FINANCE_PERIOD_CLOSE` / `FINANCE_PERIOD_REOPEN` (DATABASE_DESIGN §12).
 - Модель — R-D-18 (маршрут реализуется в Этапе 7, см. `DEVELOPMENT_PLAN.md`).
 
-### 16.14. Dashboard
+### 16.14. Finance Analytics
+
+| Метод | URL | Назначение | Роли |
+|---|---|---|---|
+| GET | `/finance/analytics` | Финансовые показатели страницы «Финансы» (R-D-61) | **A** |
+
+- Query: `dateFrom?`, `dateTo?` — ограничивают **только** показатели «начислено/оплачено за период»; долг и должники считаются за всё время `[R-D-58]`.
+- Успех `200`:
+```json
+{ "data": {
+  "dateFrom": "2026-09-01", "dateTo": "2026-09-30",
+  "chargedInPeriod": "126000.00", "paidInPeriod": "98000.00",
+  "debtorsCount": 51, "partiallyPaidCount": 34
+} }
+```
+- `debtorsCount` — студенты с долгом > 0 за всё время; `partiallyPaidCount` — студенты хотя бы с одним частично погашенным начислением (0 < аллокации < эффективной суммы).
+- Долг не смешивается с показателями периода; для COMMANDANT маршрут → `403` (R-D-59); полная аналитика Dashboard — §16.15, Этап 8.
+
+### 16.15. Dashboard
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
@@ -498,24 +522,57 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 } }
 ```
 - Все значения — агрегаты Backend, без демо-чисел `[ТЗ §11]`.
+- `totalStudents` — студенты `ACTIVE` (архив не считается); `currentResidents` — активные проживания; `freeBeds` = Σ вместимости активных комнат − занятые места; `freeRooms`/`occupiedRooms` — по активным проживаниям; `debtorsCount`/`totalDebt` — только долг > 0 (переплата не уменьшает сумму) `[R-D-58, R-D-64]`.
 
-### 16.15. Reports
+**GET `/dashboard/charts`** — Query: `chart` обязателен (`checkins|occupancy|payments|chargesVsPayments`), `dateFrom?`/`dateTo?` — `YYYY-MM-DD` (по умолчанию последние 12 месяцев; `occupancy` — снимок, период не нужен).
+```json
+{ "data": { "chart": "checkins", "points": [ { "period": "2026-09", "count": 4 } ] } }
+```
+- `checkins` — заселения (включая переселения) по месячным бакетам: `{ period, count }`.
+- `occupancy` — по корпусам: `{ buildingId, name, beds, occupied, free, rate }` (`rate` — %, два знака).
+- `payments` — суммы `POSTED`-платежей: `{ period, amount }` (строка, два знака).
+- `chargesVsPayments` — эффективные начисления и оплаты: `{ period, charged, paid }`.
+- Ошибки: `400` неизвестный `chart`, неверные даты, `dateFrom > dateTo`.
+
+**GET `/dashboard/recent`** — Query: `limit?` 1–50 (по умолчанию 5; вне диапазона → `400`).
+```json
+{ "data": {
+  "checkins": [ { "id", "studentId", "fullName", "building", "room", "checkInDate" } ],
+  "checkouts": [ … ],
+  "payments": [ … ],
+  "adminOperations": [ { "id", "action", "entityType", "user", "description", "timestamp" } ]
+} }
+```
+- `adminOperations` — из AuditLog без событий входа: `AUTH_LOGIN`, `AUTH_LOGOUT`, `SETUP_FIRST_ADMIN`.
+
+### 16.16. Reports
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
-| GET | `/reports/students` | Общий список / проживающие / архивные / по группам: `type`, фильтры | A, C* |
-| GET | `/reports/rooms` | Комнаты, занятость, свободные места, состояние корпусов | A, C* |
-| GET | `/reports/accommodations` | Заселения/выселения/переселения за период | A, C* |
-| GET | `/reports/finance` | Начисления/платежи/задолженности/сводный за период | A |
-| GET | `/reports/:scope/export` | Экспорт: `format=pdf\|xlsx` + те же фильтры, что у предпросмотра (§16.15, §18.8) | A, C* |
+| GET | `/reports/students` | `type=all\|residents\|archived\|groups`: общий список / проживающие / архивные / по группам | A, C* |
+| GET | `/reports/rooms` | `type=list\|occupancy\|free\|buildings`: комнаты, занятость, свободные места, состояние корпусов | A, C* |
+| GET | `/reports/accommodations` | `type=checkins\|checkouts\|relocations\|studentHistory`: заселения/выселения/переселения за период | A, C* |
+| GET | `/reports/finance` | `type=charges\|payments\|debts\|studentHistory\|summary`: за период | **A** |
+| GET | `/reports/:scope/export` | Экспорт: `format=pdf\|xlsx` + те же фильтры, что у предпросмотра (§16.16, §18.8) | A, C* |
 
-> \* Набор отчётов COMMANDANT **не задан в ТЗ** — до Q-USER-02 предположение: C доступны `students` (общий/проживающие), `rooms`, `accommodations`; `finance` — только A.
+> \* **[ПРИНЯТО: R-D-66, Q-USER-02 → DECIDED]** COMMANDANT видит отчёты: `students{all,residents}`, `rooms{list,occupancy}`, `accommodations` (все типы). Запрещено C (→ `403 FORBIDDEN` на Backend): `students{archived,groups}`, `rooms{free,buildings}`, весь `finance` (в т.ч. `summary`, `debts`, `studentHistory`) — как и в Э7 `[R-D-59]`. Проверка — на Backend, не только скрытие UI.
 
-- Query общие: `type?`, `dateFrom?`, `dateTo?`, `buildingId?`, `status?`, `groupId?`, `sort?` — фильтры сохраняются в экспорте `[ТЗ §10.1]`.
-- Успех: `200 { "data": { "columns": [...], "rows": [...] } }` (для предпросмотра) или файл при `export`.
-- Ошибки: `403` для недоступного отчёта; `400` неверный `type`.
+- Query общие: `type?` (по умолчанию: `students:all`, `rooms:list`, `accommodations:checkins`, `finance:charges`), `dateFrom?`, `dateTo?` (`YYYY-MM-DD`; для отчётов без периода → `400`), `buildingId?`, `status?` (только допустимые для раздела), `groupId?`, `studentId?` (**обязателен** для `type=studentHistory`), `sort?` (`field:asc|desc` с белым списком колонок) — фильтры сохраняются в экспорте `[ТЗ §10.1]`.
+- Успех предпросмотра `200`:
+```json
+{ "data": {
+  "scope": "finance", "type": "charges",
+  "columns": [ { "key": "amount", "label": "Сумма", "type": "money" } ],
+  "rows": [ { "amount": "3000.00" } ],
+  "meta": { "total": 1, "dateFrom": "2026-09-01", "dateTo": "2026-09-30",
+            "generatedAt": "…", "title": "…", "totals": { "amount": "9000.00" } }
+} }
+```
+- `type` колонки: `string|number|money|date|percent`; `meta.totals` — итоги по `money`/`number`-колонкам на Decimal (суммы считает Backend `[R-D-57]`), `null` если считать нечего; отчёт `debts` — только строки с долгом > 0 `[R-D-58]`.
+- Ошибки: `403` недоступный для роли тип; `400` неизвестный `scope`/`type`, не туда направленный фильтр, `dateFrom > dateTo`, неверная дата/`sort`/`status`, `studentHistory` без `studentId`.
+- Экспорт: `GET /reports/:scope/export?format=pdf|xlsx` + те же query → `200` + буфер (`StreamableFile`), `Content-Disposition: attachment; filename="report-<scope>-<type>-<date>.<ext>"` (ASCII) → запись через IPC Main (§18.8); `format` иной → `400`.
 
-### 16.16. Audit Logs
+### 16.17. Audit Logs
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
@@ -524,7 +581,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 - Только чтение: POST/PATCH/DELETE **отсутствуют** `[ТЗ §12, ПРИНЯТО D6]`.
 - Успех: элементы `{ id, user: {id, username}, action, entityType, entityId, timestamp, previousValues, newValues, description }` (без секретов).
 
-### 16.17. Backups
+### 16.18. Backups
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
@@ -538,7 +595,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 - Restore: только A; требует maintenance-режима; ошибки: `422` идёт операция, `422` копия FAILED, `500` ошибка restore (с `errorMessage` без секретов).
 - Удаление копий — даёт API, но автоудаления нет (Q-BKP-02).
 
-### 16.18. Settings
+### 16.19. Settings
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
@@ -550,7 +607,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 - Ошибки: `404` неизвестный ключ (whitelist); `400` неверный формат value.
 - COMMANDANT: нет доступа `[ТЗ §5.2]`.
 
-### 16.19. Health
+### 16.20. Health
 
 | Метод | URL | Роли | Назначение |
 |---|---|---|---|
@@ -631,25 +688,26 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | 65 | GET | `/finance-periods` | A, C | Fin. Periods |
 | 66 | POST | `/finance-periods/:year/:month/close` | A | Fin. Periods |
 | 67 | POST | `/finance-periods/:year/:month/reopen` | A | Fin. Periods |
-| 68 | GET | `/dashboard/summary` | A, C | Dashboard |
-| 69 | GET | `/dashboard/charts` | A, C | Dashboard |
-| 70 | GET | `/dashboard/recent` | A, C | Dashboard |
-| 71 | GET | `/reports/students` | A, C* | Reports |
-| 72 | GET | `/reports/rooms` | A, C* | Reports |
-| 73 | GET | `/reports/accommodations` | A, C* | Reports |
-| 74 | GET | `/reports/finance` | A | Reports |
-| 75 | GET | `/reports/:scope/export` | A, C* | Reports |
-| 76 | GET | `/audit-logs` | A | Audit |
-| 77 | GET | `/backups` | A | Backups |
-| 78 | POST | `/backups` | A | Backups |
-| 79 | GET | `/backups/:id` | A | Backups |
-| 80 | POST | `/backups/:id/restore` | A | Backups |
-| 81 | DELETE | `/backups/:id` | A | Backups |
-| 82 | GET | `/settings` | A | Settings |
-| 83 | GET | `/settings/:key` | A | Settings |
-| 84 | PATCH | `/settings/:key` | A | Settings |
-| 85 | GET | `/setup/status` | — | Setup |
-| 86 | POST | `/setup/first-admin` | — | Setup |
+| 68 | GET | `/finance/analytics` | A | Fin. Analytics |
+| 69 | GET | `/dashboard/summary` | A, C | Dashboard |
+| 70 | GET | `/dashboard/charts` | A, C | Dashboard |
+| 71 | GET | `/dashboard/recent` | A, C | Dashboard |
+| 72 | GET | `/reports/students` | A, C* | Reports |
+| 73 | GET | `/reports/rooms` | A, C* | Reports |
+| 74 | GET | `/reports/accommodations` | A, C* | Reports |
+| 75 | GET | `/reports/finance` | A | Reports |
+| 76 | GET | `/reports/:scope/export` | A, C* | Reports |
+| 77 | GET | `/audit-logs` | A | Audit |
+| 78 | GET | `/backups` | A | Backups |
+| 79 | POST | `/backups` | A | Backups |
+| 80 | GET | `/backups/:id` | A | Backups |
+| 81 | POST | `/backups/:id/restore` | A | Backups |
+| 82 | DELETE | `/backups/:id` | A | Backups |
+| 83 | GET | `/settings` | A | Settings |
+| 84 | GET | `/settings/:key` | A | Settings |
+| 85 | PATCH | `/settings/:key` | A | Settings |
+| 86 | GET | `/setup/status` | — | Setup |
+| 87 | POST | `/setup/first-admin` | — | Setup |
 
 `C*` — предположение до Q-USER-02 (по Q-USER-01 решение принято — R-D-39). Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04, решение R-D-46).
 
@@ -695,8 +753,9 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 ### 18.8. Экспорт отчётов
 
-1. Роль/валидация фильтров → 2. сборка данных (те же запросы, что предпросмотр) → 3. генерация: PDFKit (TTF кириллица) либо ExcelJS → 4. `200` + `Content-Type: application/pdf` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `Content-Disposition: attachment; filename="…"`, тело — буфер → 5. Electron Main: save-dialog → запись → 6. AuditLog `REPORT_EXPORT`.
+1. Роль/валидация фильтров (в т.ч. матрица R-D-66) → 2. сборка данных (те же запросы, что предпросмотр) → 3. генерация: PDFKit (TTF кириллица — Roboto, R-D-67) либо ExcelJS → 4. `200` + `Content-Type: application/pdf` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `Content-Disposition: attachment; filename="report-<scope>-<type>-<date>.<ext>"`, тело — буфер → 5. AuditLog `REPORT_EXPORT` (пишется Backend при генерации).
 - Фильтры идентичны предпросмотру `[ТЗ §10.1]`.
+- **Транспорт `[ПРИНЯТО: R-D-68]`**: бинарник **не проходит** через `backend:request` (без base64 в JSON). Renderer описывает запрос → отдельный white-list IPC `files:exportReport` → **Main сам** обращается к Backend (`GET /reports/:scope/export`, `Authorization: Bearer`, таймаут 60 с, размер ≤ 50 МБ) → save-dialog → запись на диск. White-list в Main: scopes (`students|rooms|accommodations|finance`), formats (`pdf|xlsx`), ключи query, проверка origin окна. Коды ошибок IPC: `VALIDATION_ERROR`, `BACKEND_UNAVAILABLE`, `EXPORT_CANCELED`, `EXPORT_WRITE_FAILED`; `EXPORT_CANCELED` (отмена диалога) — не ошибка. Права проверяются на Backend (403 → ошибка IPC).
 
 ### 18.9. Создание и восстановление резервной копии
 
@@ -719,7 +778,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | Закрытие периода | Обязательна | Повтор → 422 |
 | Архив/restore/настройки | Обязательна (где применимо) | Естественные проверки |
 
-`Idempotency-Key`: заголовок, UUID; хранение ключа — таблица/Redis не требуется: предположительно короткоживущий кэш на Backend либо детерминированный хеш тела в `AuditLog` `[ПРЕДПОЛОЖЕНИЕ: Q-TECH-07 — механизм]`. Срок жизни ключа — 24 ч (предположение).
+`Idempotency-Key`: заголовок, UUID; хранение — таблица `IdempotencyKey` в PostgreSQL `[ПРИНЯТО: R-D-56]`: уникальность по (пользователь, endpoint, ключ), хеш нормализованного тела, HTTP-статус и тело исходного ответа; повтор идентичного тела → сохранённый ответ, другое тело → `409 IDEMPOTENCY_CONFLICT`, конкурентные повторы не создают дублей (unique + транзакционная согласованность с операцией); запись операции и результата идемпотентности — одной транзакцией. Срок жизни ключа — 24 ч, истёкшие записи очищаются; до истечения срока ключ неповторяем. Секреты (пароли, токены) в таблицу не сохраняются.
 
 ## 20. Защита от конкурентных запросов
 

@@ -147,12 +147,12 @@ export function fetchStudentAccommodations(id: string): Promise<StudentAccommoda
   });
 }
 
-/** GET /students/:id/charges — реальные данные (пусто до Э7). */
+/** GET /students/:id/charges — реальные данные (этап Э7). */
 export function fetchStudentCharges(id: string): Promise<StudentChargeItem[]> {
   return request<StudentChargeItem[]>({ method: 'GET', path: `${BASE}/${id}/charges` });
 }
 
-/** GET /students/:id/payments — реальные данные (пусто до Э7). */
+/** GET /students/:id/payments — реальные данные (этап Э7). */
 export function fetchStudentPayments(id: string): Promise<StudentPaymentItem[]> {
   return request<StudentPaymentItem[]>({ method: 'GET', path: `${BASE}/${id}/payments` });
 }

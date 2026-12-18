@@ -166,6 +166,7 @@ model User {
   settingsUpdated       Setting[]
   auditLogs             AuditLog[]
   periodsClosed         FinancePeriod[]
+  idempotencyKeys       IdempotencyKey[]
 
   @@index([roleId])
   @@schema("public")
@@ -384,6 +385,27 @@ model Setting {
 
   updatedByUser User? @relation(fields: [updatedBy], references: [id], onDelete: SetNull)
 
+  @@schema("public")
+}
+
+// Ключи идемпотентности финансовых операций (API §19, R-D-56):
+// уникальность (userId, scope, key); повтор идентичного тела → сохранённый
+// ответ, другое тело → 409; TTL 24 ч с очисткой истёкших записей.
+model IdempotencyKey {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key          String
+  userId       String   @db.Uuid
+  scope        String
+  requestHash  String
+  httpStatus   Int
+  responseBody Json
+  expiresAt    DateTime @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, scope, key])
+  @@index([expiresAt])
   @@schema("public")
 }
 

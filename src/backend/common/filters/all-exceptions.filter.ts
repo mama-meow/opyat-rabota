@@ -89,6 +89,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
             : status === 400
               ? 'Ошибка валидации данных'
               : exception.message;
+        // Явный код бизнес-ошибки из исключения (например IDEMPOTENCY_CONFLICT)
+        if (typeof obj.code === 'string' && obj.code) {
+          code = obj.code;
+        }
         if (Array.isArray(obj.message)) {
           details = obj.message;
           message = 'Ошибка валидации данных';

@@ -10,6 +10,6 @@ export function registerIpc(opts: {
   getWindow: () => BrowserWindow | null;
 }): void {
   registerBackendIpc(opts.getManager);
-  registerFilesIpc(opts.getWindow);
+  registerFilesIpc(opts.getWindow, opts.getManager);
   registerAppIpc(opts.isDev);
 }

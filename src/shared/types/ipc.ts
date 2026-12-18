@@ -54,6 +54,31 @@ export interface FileReadResult {
   sizeBytes: number;
 }
 
+/**
+ * Экспорт отчёта (R-D-68, ARCHITECTURE §12): Renderer описывает запрос,
+ * Main сам обращается к Backend с авторизацией, показывает save-dialog
+ * и записывает буфер. Бинарник не проходит через Renderer и не
+ * передаётся через `backend:request`.
+ */
+export interface ExportFileRequest {
+  /** JWT для Backend (Bearer) — как в headers запросов `backend:request`. */
+  token: string;
+  scope: 'students' | 'rooms' | 'accommodations' | 'finance';
+  format: 'pdf' | 'xlsx';
+  /** Белый список фильтров отчёта (API §16.16). */
+  query?: Record<string, string>;
+}
+
+export interface ExportFileResult {
+  ok: boolean;
+  /** Путь записанного файла (только при ok). */
+  filePath?: string;
+  /** HTTP-статус Backend (0 — нет ответа). */
+  status?: number;
+  /** Ошибка в формате API §7 (без пути и данных Backend). */
+  error?: { code: string; message: string };
+}
+
 export interface DormitoryApi {
   request(req: ApiRequest): Promise<ApiResult>;
   backend: {
@@ -67,6 +92,8 @@ export interface DormitoryApi {
     saveFile(opts: SaveFileOptions): Promise<string | null>;
     /** Чтение файла из `storage/` по относительному пути → data URL (R-D-42). */
     read(relativePath: string): Promise<FileReadResult | null>;
+    /** Экспорт отчёта PDF/XLSX: Main → Backend → save-dialog (R-D-68). */
+    exportReport(req: ExportFileRequest): Promise<ExportFileResult>;
   };
   app: {
     getInfo(): Promise<AppInfo>;

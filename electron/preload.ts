@@ -4,6 +4,8 @@ import type {
   AppInfo,
   BackendStatus,
   DormitoryApi,
+  ExportFileRequest,
+  ExportFileResult,
   FileFilter,
   FileReadResult,
   SaveFileOptions,
@@ -33,6 +35,8 @@ const api: DormitoryApi = {
       ipcRenderer.invoke('files:saveFile', opts),
     read: (relativePath: string): Promise<FileReadResult | null> =>
       ipcRenderer.invoke('files:read', relativePath),
+    exportReport: (req: ExportFileRequest): Promise<ExportFileResult> =>
+      ipcRenderer.invoke('files:exportReport', req),
   },
   app: {
     getInfo: (): Promise<AppInfo> => ipcRenderer.invoke('app:getInfo'),

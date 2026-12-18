@@ -69,13 +69,29 @@ describe('students (Э4): формула задолженности (DATABASE_DE
     expect(summary.debt).toBe('3600.50'); // 10500.50 − 7000.00 + 100.00
   });
 
-  it('знаки корректировок соответствуют §11.3', () => {
-    expect(adjustmentDebtEffect('PAYMENT_CANCELLATION')).toBe('+');
+  it('знаки корректировок соответствуют R-D-64 (§11.4)', () => {
+    // PAYMENT_CANCELLATION не суммируется: эффект через статус платежа REVERSED
+    expect(adjustmentDebtEffect('PAYMENT_CANCELLATION')).toBe('0');
     expect(adjustmentDebtEffect('REFUND')).toBe('+');
     expect(adjustmentDebtEffect('CHARGE_CORRECTION')).toBe('-');
     expect(adjustmentDebtEffect('WRITE_OFF')).toBe('-');
     expect(adjustmentDebtEffect('PAYMENT_REALLOCATION')).toBe('0');
     expect(adjustmentDebtEffect('НЕИЗВЕСТНЫЙ_ТИП')).toBe('0');
+  });
+
+  it('отменённый платёж и PAYMENT_CANCELLATION не меняют долг дважды (R-D-64)', () => {
+    const charges = [{ amount: '3000.00' }];
+    const payments = [
+      { amount: '3000.00', status: 'POSTED' },
+      { amount: '3000.00', status: 'REVERSED' }, // отменён — не участвует
+    ];
+    const adjustments = [
+      { amount: '3000.00', type: 'PAYMENT_CANCELLATION' }, // эффект через статус
+    ];
+    const summary = computeFinancialSummary(charges, payments, adjustments);
+    expect(summary.totalPaid).toBe('3000.00');
+    expect(summary.totalAdjustments).toBe('0.00');
+    expect(summary.debt).toBe('0.00'); // 3000 − 3000 + 0, без двойного учёта
   });
 
   it('toCents/formatCents: числа, строки, Decimal-подобные объекты', () => {

@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { AppLayout } from '../layouts/AppLayout';
-import { HomePage } from '../pages/HomePage';
+import { DashboardPage } from '../pages/Dashboard/DashboardPage';
 import { LoginPage } from '../pages/LoginPage';
 import { PlaceholderPage } from '../pages/PlaceholderPage';
 import { SetupPage } from '../pages/SetupPage';
@@ -12,6 +12,8 @@ import { DormitoryCardPage } from '../pages/Buildings/DormitoryCardPage';
 import { BuildingPage } from '../pages/Buildings/BuildingPage';
 import { RoomCardPage } from '../pages/Buildings/RoomCardPage';
 import { AccommodationsPage } from '../pages/Accommodation/AccommodationsPage';
+import { FinancePage } from '../pages/Finance/FinancePage';
+import { ReportsPage } from '../pages/Reports/ReportsPage';
 
 function LoadingScreen() {
   return (
@@ -53,7 +55,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route path="/" element={<HomePage />} />
+        <Route path="/" element={<DashboardPage />} />
         <Route path="/students" element={<StudentsPage />} />
         <Route path="/students/:id" element={<StudentCardPage />} />
         <Route path="/rooms" element={<StructuresPage />} />
@@ -61,8 +63,8 @@ export function AppRoutes() {
         <Route path="/rooms/buildings/:id" element={<BuildingPage />} />
         <Route path="/rooms/rooms/:id" element={<RoomCardPage />} />
         <Route path="/accommodations" element={<AccommodationsPage />} />
-        <Route path="/finance" element={<PlaceholderPage title="Финансы" />} />
-        <Route path="/reports" element={<PlaceholderPage title="Отчёты" />} />
+        <Route path="/finance" element={<FinancePage />} />
+        <Route path="/reports" element={<ReportsPage />} />
         <Route path="/users" element={<PlaceholderPage title="Пользователи" />} />
         <Route path="/audit" element={<PlaceholderPage title="Журнал действий" />} />
         <Route path="/settings" element={<PlaceholderPage title="Настройки" />} />

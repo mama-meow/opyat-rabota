@@ -110,6 +110,7 @@
 | `AuditLog` | public | Журнал действий, неизменяемый `[ТЗ §12]` |
 | `Backup` | public | Метаданные резервных копий `[ТЗ §14]` |
 | `Setting` | public | Системные настройки (политики) `[ПРИНЯТО: §9.2, §14 ТЗ]` |
+| `IdempotencyKey` | public | Ключи идемпотентности финансовых операций `[ПРИНЯТО: R-D-56]` |
 
 ---
 
@@ -508,7 +509,28 @@ CHECK: `ck_tariff_amount_positive`, `ck_tariff_validity_order`, `ck_tariff_defau
 | **updatedAt** | TIMESTAMPTZ | нет | `now()` | — |
 
 Индексы: PK, UNIQUE (key).
-Ключи настроек (план): `finance.partialMonthPolicy` (R-D-19, реализация Э7), `backup.schedule` (Q-BKP-01), `backup.retention` (Q-BKP-02); maintenance-флаг восстановления — §16.
+Ключи настроек: `finance.partialMonthPolicy` (R-D-19/R-D-62 — **реализован в Э7**, default `proportional`, ветка `full`, UI-переключатель в Э9), `backup.schedule` (Q-BKP-01), `backup.retention` (Q-BKP-02); maintenance-флаг восстановления — §16.
+
+---
+
+### 8.20. IdempotencyKey (public)
+
+Назначение: хранение ключей идемпотентности финансовых POST-операций (§19 API) `[ПРИНЯТО: R-D-56]`.
+
+| Поле | Тип | Null | Default | Ограничения |
+|---|---|---|---|---|
+| **id** | UUID | нет | `gen_random_uuid()` | **PK** |
+| **key** | TEXT | нет | — | Значение заголовка `Idempotency-Key` (UUID) |
+| **userId** | UUID | нет | — | FK → `User.id` ON DELETE RESTRICT — область уникальности «пользователь + операция» |
+| **scope** | TEXT | нет | — | Endpoint операции (например `POST /payments`) |
+| **requestHash** | TEXT | нет | — | SHA-256 нормализованного тела запроса |
+| **httpStatus** | INT | нет | — | HTTP-статус сохранённого ответа |
+| **responseBody** | JSONB | нет | — | Тело исходного ответа (без секретов) |
+| **expiresAt** | TIMESTAMPTZ | нет | `now() + 24ч` | Срок жизни ключа; очистка истёкших записей |
+| **createdAt** | TIMESTAMPTZ | нет | `now()` | — |
+
+Индексы: PK, **UNIQUE (`userId`, `scope`, `key`)**, INDEX (`expiresAt`) — очистка.
+Семантика: INSERT ключа и операция — одной транзакцией; повтор идентичного тела → `requestHash` совпал → возврат сохранённого `httpStatus`/`responseBody` без повторного выполнения; другое тело → `409`; конкурентный повтор блокируется unique-индексом до COMMIT и уходит в ветку повтора. До `expiresAt` ключ неповторяем; после — запись удаляется, ключ свободен.
 
 ---
 
@@ -748,9 +770,11 @@ erDiagram
 ### 11.1. Начисления (Charge)
 
 - **AUTO:** алгоритм `[ТЗ §9.2]`: период → студенты с активным проживанием в периоде → применимый тариф → сумма → запись Charge (+ `periodStart/periodEnd`) → защита от повтора.
+- Генерация — **только за завершённые календарные месяцы** (месяц < текущего), иначе `422` на Backend `[ПРИНЯТО: R-D-60]`; одна транзакция на период, при отсутствии тарифа — полный откат без частичных записей; повтор после исправления не создаёт дублей (частичный UNIQUE `ux_charges_active_auto`).
+- Одно начисление на проживание и период: при переселении в месяце создаётся отдельное начисление на каждое проживание, дни не пересекаются и не считаются дважды `[R-D-19, R-D-60]`.
 - **MANUAL:** студент, период, сумма, причина, `createdBy`; журналируется `[ТЗ §9.3]`.
 - Снимок `amount` фиксируется в Charge; изменение тарифа не влияет на прошлые начисления `[ТЗ §9.1]`.
-- Политика неполного месяца (пропорция): `TariffAmount * OccupiedDays / DaysInMonth`, дни заселения/выселения включены, округление до 2 знаков `[ПРИНЯТО: R-D-19]`; настраиваемый переключатель — `Setting` (ключ `finance.partialMonthPolicy`, реализация Э7).
+- Политика неполного месяца (пропорция): `TariffAmount * OccupiedDays / DaysInMonth`, дни заселения/выселения включены, округление до 2 знаков `[ПРИНЯТО: R-D-19]`; `Setting` (ключ `finance.partialMonthPolicy`, default `proportional`, ветка `full`) — **реализован в Э7** `[R-D-62]`; смена политики не пересчитывает созданные начисления.
 
 ### 11.2. Платежи (Payment) и частичная оплата
 
@@ -774,13 +798,18 @@ erDiagram
 ### 11.4. Расчёт задолженности
 
 ```
-Долг студента = Σ(Charge.amount)
+Долг студента = Σ(Charge.amount − CHARGE_CORRECTION − WRITE_OFF)   ← «действующие начисления»
               − Σ(Payment.amount WHERE status = 'POSTED')
-              + Σ(Adjustment.amount, типы увеличивающие долг)
-              − Σ(Adjustment.amount, типы уменьшающие долг)
+              + Σ(Adjustment.amount WHERE type = 'REFUND')
 ```
 
-- По всему периоду или за интервал (для отчётов — фильтры по датам начислений/платежей) `[ПРЕДПОЛОЖЕНИЕ: детали окон — Q-FIN-11]`.
+- Формула утверждена без двойного учёта `[ПРИНЯТО: R-D-58, R-D-64]`:
+  - `PAYMENT_CANCELLATION` **отдельно не суммируется** — эффект реализован через `Payment.status = REVERSED` и отмену аллокаций платежа (иначе платёж учёлся бы дважды);
+  - `PAYMENT_REALLOCATION` — 0 (общая сумма распределений не меняется);
+  - `CHARGE_CORRECTION`/`WRITE_OFF` вычитаются один раз — внутри «действующих начислений»;
+  - аллокации (`PaymentAllocation`) — механизм остатков по каждому начислению (FIFO, вычисляемый `paymentStatus`) и в общий долг **дополнительно не вычитаются** (платёж учитывается один раз — через статус `POSTED`);
+  - отрицательное значение — переплата (непокрытый остаток платежа), должники считаются как долг > 0.
+- Долг — кумулятивно **за всё время**; фильтры дат ограничивают только показатели «начислено/оплачено за период» и не скрывают непогашенный долг прошлых периодов `[ПРИНЯТО: R-D-58, Q-FIN-11]`.
 - Долг по конкретному начислению: `charge.amount − Σ CHARGE_CORRECTION − Σ WRITE_OFF` (= `charge_effective`); доступная сумма платежа: `payment.amount − Σ REFUND − Σ PAYMENT_CANCELLATION` (= `payment_available`); функции БД.
 - Все расчёты — **только** на Backend `[ТЗ §9.6]`.
 
@@ -801,7 +830,7 @@ erDiagram
 
 ## 12. История изменений и AuditLog
 
-- Каждая мутация из перечня `[ТЗ §12]`: STUDENT_CREATE/UPDATE/ARCHIVE/RESTORE, ACCOMMODATION_CHECK_IN/OUT/RELOCATE/CANCEL (CANCEL — без ТЗ, R-D-54), ROOM_CREATE/UPDATE, CHARGE_CREATE/AUTO_GENERATE, PAYMENT_REGISTER/CANCEL, ADJUSTMENT_CREATE, TARIFF_CREATE/UPDATE, USER_*, BACKUP_*, SETTINGS_UPDATE, BUILDING_*/FLOOR_*.
+- Каждая мутация из перечня `[ТЗ §12]`: STUDENT_CREATE/UPDATE/ARCHIVE/RESTORE, ACCOMMODATION_CHECK_IN/OUT/RELOCATE/CANCEL (CANCEL — без ТЗ, R-D-54), ROOM_CREATE/UPDATE, CHARGE_CREATE/AUTO_GENERATE, PAYMENT_REGISTER/CANCEL, ADJUSTMENT_CREATE, TARIFF_CREATE/UPDATE, FINANCE_PERIOD_CLOSE/REOPEN (R-D-18, Э7), USER_*, BACKUP_*, SETTINGS_UPDATE, BUILDING_*/FLOOR_*.
 - Запись: `userId`, `action`, `entityType`, `entityId`, `timestamp`, `previousValues` (до), `newValues` (после), `description`.
 - Запрет паролей, секретов и избыточных ПДн в значениях `[ТЗ §12]`: интерцептор применяет deny-list полей (`passwordHash`, `tokenVersion`…).
 - API: только чтение (ADMIN) — без POST/PATCH/DELETE `[ПРИНЯТО]`.
