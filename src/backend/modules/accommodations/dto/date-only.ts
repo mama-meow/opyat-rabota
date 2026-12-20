@@ -8,7 +8,7 @@ import { IsDateString, Matches, registerDecorator } from 'class-validator';
  * - isDateOnly — существование дня в месяце (ТЗ §8.1 «корректна ли дата»:
  *   `2026-02-30` не проходит, иначе был бы Invalid Date и 500).
  */
-function isRealDateOnly(value: unknown): boolean {
+export function isRealDateOnly(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;

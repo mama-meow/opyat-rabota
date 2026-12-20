@@ -1,11 +1,12 @@
 import { IsOptional, IsString, Length } from 'class-validator';
+import { IsStrongPassword } from '../../../common/validators/strong-password';
 
-/** POST /setup/first-admin — поля как у создания пользователя (API §16.1). */
+/** POST /setup/first-admin — поля как у создания пользователя (API §16.1), R-D-72. */
 export class CreateFirstAdminDto {
   @Length(3, 64)
   username!: string;
 
-  @Length(8, 128)
+  @IsStrongPassword()
   password!: string;
 
   @IsOptional()

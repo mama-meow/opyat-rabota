@@ -79,6 +79,13 @@ export interface ExportFileResult {
   error?: { code: string; message: string };
 }
 
+/** Результат restore через Electron IPC (Э9, R-D-71). */
+export interface RestoreResult {
+  ok: boolean;
+  /** Ошибка в формате API §7 (без путей и секретов). */
+  error?: { code: string; message: string };
+}
+
 export interface DormitoryApi {
   request(req: ApiRequest): Promise<ApiResult>;
   backend: {
@@ -98,5 +105,9 @@ export interface DormitoryApi {
   app: {
     getInfo(): Promise<AppInfo>;
     openExternal(url: string): Promise<boolean>;
+  };
+  /** Restore (Э9): только локальный режим, только через Main. */
+  backups: {
+    restore(backupId: string): Promise<RestoreResult>;
   };
 }

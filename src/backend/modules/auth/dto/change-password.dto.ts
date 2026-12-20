@@ -1,10 +1,11 @@
 import { Length } from 'class-validator';
+import { IsStrongPassword } from '../../../common/validators/strong-password';
 
-/** Правила сложности: min 8 — предположение Q-SEC-02 (API §16.1). */
+/** Правила сложности: R-D-72 (≥8, буква + цифра), API §16.1. */
 export class ChangePasswordDto {
   @Length(1, 128)
   currentPassword!: string;
 
-  @Length(8, 128)
+  @IsStrongPassword()
   newPassword!: string;
 }

@@ -1,12 +1,13 @@
 import { IsIn, IsOptional, IsString, Length } from 'class-validator';
+import { IsStrongPassword } from '../../../common/validators/strong-password';
 import { ROLE_CODES } from '../../../../shared/constants/roles';
 
 export class CreateUserDto {
   @Length(3, 64)
   username!: string;
 
-  /** min 8 — предположение Q-SEC-02 (API §16.1/§16.2). */
-  @Length(8, 128)
+  /** R-D-72: ≥8, минимум буква и цифра; сообщение по-русски. */
+  @IsStrongPassword()
   password!: string;
 
   @IsOptional()

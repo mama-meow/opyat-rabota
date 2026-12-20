@@ -7,5 +7,10 @@
     "emitDecoratorMetadata": true,
     "types": ["node", "jest"]
   },
-  "include": ["src/backend/**/*", "src/shared/**/*", "tests/unit/**/*"]
+  "include": [
+    "src/backend/**/*",
+    "src/shared/**/*",
+    "tests/unit/**/*",
+    "tests/integration/**/*"
+  ]
 }

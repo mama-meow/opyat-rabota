@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import type { IdempotencyKey } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { withTransaction, type Tx } from '../../database/transactions';
+import { markAuditWritten } from '../../modules/audit/audit-context';
 
 /** Срок жизни ключа — 24 ч (R-D-56, API §19). */
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -154,6 +155,9 @@ export class IdempotencyService {
         message: 'Idempotency-Key уже использован с другим телом запроса.',
       });
     }
+    // Повтор уже отражён в журнале событием исходной операции (Э9):
+    // резервное API_MUTATION для него не требуется.
+    markAuditWritten();
     return {
       replayed: true,
       status: row.httpStatus,

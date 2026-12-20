@@ -17,6 +17,7 @@ import {
 } from '../finance/debt-aggregates';
 import { FinanceAnalyticsService } from '../finance/finance-analytics.service';
 import { financialHistoryItems } from '../students/student-view';
+import { isRealDateOnly } from '../accommodations/dto/date-only';
 import { renderPdf } from './export/pdf-export';
 import { renderXlsx } from './export/xlsx-export';
 import type { AuthUser } from '../../../shared/types/auth';
@@ -137,7 +138,6 @@ const DEFAULT_SORT: Record<string, ParsedSort> = {
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const STUDENT_NAME = { lastName: true, firstName: true, middleName: true } as const;
 
@@ -1004,10 +1004,10 @@ export class ReportsService {
 
   // ---------- вспомогательные ----------
 
-  /** `YYYY-MM-DD` без времени; иначе — 400 (дублирует DTO, защита вглубь). */
+  /** `YYYY-MM-DD` без времени и реальный день (дублирует DTO, защита вглубь). */
   private validDate(value: string | undefined, field: string): string | null {
     if (value === undefined || value === '') return null;
-    if (!DATE_RE.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))) {
+    if (!isRealDateOnly(value)) {
       throw new BadRequestException(`${field} должна быть в формате YYYY-MM-DD.`);
     }
     return value;

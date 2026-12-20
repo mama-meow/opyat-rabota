@@ -260,6 +260,7 @@ flowchart LR
   - `backend.request(...)` — прокси REST;
   - `backend.status()` / подписка на события статуса;
   - `files.upload(...)` / `files.save(...)` / `files.pick(...)` — через Main;
+  - `backups.restore(backupId)` — подготовленное восстановление БД (Этап 9): только `backendMode === 'local'`, аргумент — UUID; стоп Backend → `pg_restore --clean --if-exists --dbname` → замена `<dataDir>/storage` → старт → health; complete/abort — через REST (`backend.request`);
   - `app.getInfo()`, `app.openExternal()` (только https, если потребуется).
 - Запрещено: `require`, произвольный FS, произвольный `child_process`, любые не описанные методы.
 - Каждый IPC-канал валидирует аргументы (схема на стороне Main).
@@ -584,11 +585,11 @@ src/backend/
 
 | Аспект | Решение |
 |---|---|
-| Типы | Ручное (ADMIN, кнопка) и автоматическое (по расписанию — после Q-BKP-01) |
-| Состав | `pg_dump` БД + `storage/` фото/документы + `manifest.json` без секретов |
-| Проверка | Статус в `Backup` (RUNNING→COMPLETED/FAILED), проверка размера/читаемости дампа |
-| Восстановление | Требует паузы операций: блокировка записи (настройка maintenance), `pg_restore`, перезапуск Backend Electron'ом, верификация |
-| Ретеншен | Автоудаление **запрещено** без утверждённой политики (§14 ТЗ) → Q-BKP-02 |
+| Типы | Ручной (ADMIN, кнопка) и автоматический по расписанию `backup.schedule` (Settings §16.19): 1 AUTO-запуск в сутки, пропущенный выполняется при старте Backend (catch-up) `[R-D-69]` |
+| Состав | `pg_dump -Fc` БД + `storage/` фото/документов + `manifest.json` без секретов |
+| Проверка | Статус в `Backup` (RUNNING→COMPLETED/FAILED): exit code, размер, `pg_restore --list`, sha256; ошибки — без путей/секретов `[R-D-71]` |
+| Восстановление | Пошагово `[R-D-71]`: prepare на Backend (maintenance=true + план `<dataDir>/backups/.restore-plan.json` + состояние в Setting `system.restore` — переживает рестарт) → Electron IPC `backups:restore` (стоп Backend → `pg_restore` → замена `storage/` → старт) → complete/abort (снятие maintenance, согласование строки копии с диском). Мутации в maintenance блокирует `MaintenanceGuard` (422) |
+| Ретеншен | Автоудаление **запрещено**; удаление только ADMIN, нельзя удалять RUNNING `[R-D-70]` |
 | Обновление приложения | Данные в `%LOCALAPPDATA%\DormitoryManagement` и PostgreSQL — не удаляются установщиком (Этап 10) |
 
 Детали операций — `API_SPECIFICATION.md` §16.18, §18.9.

@@ -8,6 +8,7 @@ import type {
   ExportFileResult,
   FileFilter,
   FileReadResult,
+  RestoreResult,
   SaveFileOptions,
 } from '../src/shared/types/ipc';
 
@@ -41,6 +42,10 @@ const api: DormitoryApi = {
   app: {
     getInfo: (): Promise<AppInfo> => ipcRenderer.invoke('app:getInfo'),
     openExternal: (url: string): Promise<boolean> => ipcRenderer.invoke('app:openExternal', url),
+  },
+  backups: {
+    restore: (backupId: string): Promise<RestoreResult> =>
+      ipcRenderer.invoke('backups:restore', { backupId }),
   },
 };
 

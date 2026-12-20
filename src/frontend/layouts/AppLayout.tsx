@@ -31,7 +31,7 @@ const NAV_ITEMS: Array<{
   { to: '/finance', label: 'Финансы', icon: Wallet },
   { to: '/reports', label: 'Отчёты', icon: FileText },
   { to: '/users', label: 'Пользователи', icon: ShieldCheck, roles: [ROLE_ADMIN] },
-  { to: '/audit', label: 'Журнал действий', icon: ClipboardList },
+  { to: '/audit', label: 'Журнал действий', icon: ClipboardList, roles: [ROLE_ADMIN] },
   { to: '/settings', label: 'Настройки', icon: Settings, roles: [ROLE_ADMIN] },
 ];
 

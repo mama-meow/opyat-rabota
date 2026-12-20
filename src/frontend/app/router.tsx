@@ -14,6 +14,8 @@ import { RoomCardPage } from '../pages/Buildings/RoomCardPage';
 import { AccommodationsPage } from '../pages/Accommodation/AccommodationsPage';
 import { FinancePage } from '../pages/Finance/FinancePage';
 import { ReportsPage } from '../pages/Reports/ReportsPage';
+import { AuditPage } from '../pages/Audit/AuditPage';
+import { SettingsPage } from '../pages/Settings/SettingsPage';
 
 function LoadingScreen() {
   return (
@@ -66,8 +68,8 @@ export function AppRoutes() {
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/users" element={<PlaceholderPage title="Пользователи" />} />
-        <Route path="/audit" element={<PlaceholderPage title="Журнал действий" />} />
-        <Route path="/settings" element={<PlaceholderPage title="Настройки" />} />
+        <Route path="/audit" element={<AuditPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="/setup" element={<Navigate to="/" replace />} />
         <Route path="*" element={<PlaceholderPage title="Раздел не найден" />} />

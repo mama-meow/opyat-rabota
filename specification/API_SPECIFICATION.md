@@ -576,35 +576,43 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
-| GET | `/audit-logs` | Список: `filter[action]`, `filter[entityType]`, `filter[entityId]`, `filter[userId]`, `dateFrom/To`, пагинация | A |
+| GET | `/audit-logs` | Список: `filter[action]`, `filter[entityType]`, `filter[entityId]`, `filter[userId]`, `dateFrom/To` (YYYY-MM-DD), `limit`/`offset` | A |
 
-- Только чтение: POST/PATCH/DELETE **отсутствуют** `[ТЗ §12, ПРИНЯТО D6]`.
-- Успех: элементы `{ id, user: {id, username}, action, entityType, entityId, timestamp, previousValues, newValues, description }` (без секретов).
+- Только чтение: POST/PATCH/DELETE **отсутствуют** `[ТЗ §12, ПРИНЯТО D6]` — изменить/удалить журнал через API невозможно.
+- Успех: `{ data: [...], meta: { page, limit, total, totalPages } }`; элемент `{ id, user: {id, username}, action, entityType, entityId, timestamp, previousValues, newValues, description }`.
+- Секреты в снимках вырезаются (deny-list: пароли/токены/ключи), пароли никогда не пишутся `[Этап 9]`.
+- Неверная дата фильтра → `400`.
 
 ### 16.18. Backups
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
-| GET | `/backups` | Список метаданных | A |
-| POST | `/backups` | Создать ручную копию §18.9 | A |
-| GET | `/backups/:id` | Детали/статус | A |
-| POST | `/backups/:id/restore` | Восстановление §18.9 | A |
-| DELETE | `/backups/:id` | Удалить копию | A |
+| GET | `/backups` | Список метаданных `{ data: [...] }` | A |
+| POST | `/backups` | Создать ручную копию §18.9 → `201 { data: { id, status: "RUNNING" } }` | A |
+| GET | `/backups/:id` | Детали/статус (polling до `COMPLETED\|FAILED`) | A |
+| POST | `/backups/:id/restore` | Подготовка восстановления → `202 { data: { backupId, status: "RESTORING" } }` | A |
+| POST | `/backups/:id/restore/complete` | Успешное завершение restore → `200 { data: { …, status: "RESTORED" } }` | A |
+| POST | `/backups/:id/restore/abort` | Отмена restore → `200` | A |
+| DELETE | `/backups/:id` | Удалить копию → `200 { data: { id } }` | A |
 
-- Create: `201` `{ data: { id, status: "RUNNING" } }` → асинхронное завершение → polling GET `:id` до `COMPLETED|FAILED` `[ПРЕДПОЛОЖЕНИЕ: асинхронно; альтернатива — синхронный запрос с длинным таймаутом — Q-BKP-03]`.
-- Restore: только A; требует maintenance-режима; ошибки: `422` идёт операция, `422` копия FAILED, `500` ошибка restore (с `errorMessage` без секретов).
-- Удаление копий — даёт API, но автоудаления нет (Q-BKP-02).
+- Create (асинхронно `[Q-BKP-03, R-D-71]`): `pg_dump -Fc` + копия `storage/` + `manifest.json` → проверки (exit code, размер, `pg_restore --list`, sha256) → `COMPLETED|FAILED`; `errorMessage` без путей/секретов/паролей `[R-D-71]`.
+- Авто-копии: расписание `backup.schedule` (§16.19), тип `AUTO`, не чаще 1/сутки; пропущенный запуск выполняется при старте Backend (catch-up) `[R-D-69]`.
+- Удаление: только ADMIN, без автоудаления `[R-D-70]`; `422` — копия `RUNNING` или идёт операция/restore; `404` — нет копии.
+- Restore пошагово `[R-D-71]`: **prepare** (валидации: только `COMPLETED` с файлами, нет параллельных операций → иначе `422`; `system.maintenance`=true, план `<dataDir>/backups/.restore-plan.json`, состояние в Setting `system.restore` — переживает рестарт) → **Electron IPC `backups:restore`** (стоп Backend → `pg_restore --clean --if-exists --dbname` → замена `storage/` → старт, ARCHITECTURE §5.3/§13) → **complete** (снятие maintenance, согласование строки копии с диском, audit `RESTORE_COMPLETE`) либо **abort** (audit `RESTORE_ABORT`).
+- В режиме maintenance мутации → `422` (`MaintenanceGuard`); разрешены чтение, login/logout и `restore/complete|abort`.
+- Аудит: `BACKUP_CREATE`, `BACKUP_DELETE`, `RESTORE_PREPARE`, `RESTORE_COMPLETE`, `RESTORE_ABORT` (ТЗ §12).
 
 ### 16.19. Settings
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
-| GET | `/settings` | Все настройки | A |
-| GET | `/settings/:key` | Одна настройка | A |
-| PATCH | `/settings/:key` | Обновить `{ value }` | A |
+| GET | `/settings` | Все настройки whitelist `{ data: [...] }` | A |
+| GET | `/settings/:key` | Одна настройка → `{ data: { key, value, description, updatedAt } }` | A |
+| PATCH | `/settings/:key` | Обновить `{ value }` → `200 { data: … }` | A |
 
-- Ключи: `finance.partialMonthPolicy`, `backup.schedule`, `backup.retention` и др. (по мере согласования).
-- Ошибки: `404` неизвестный ключ (whitelist); `400` неверный формат value.
+- Ключи (whitelist, только они видны и изменяемы): `finance.partialMonthPolicy` (`proportional|full`, default `proportional`), `backup.schedule` (`{ enabled: boolean, time: "HH:MM" }`, default ежедневно 00:00) `[R-D-69]`, `system.maintenance` (boolean, **readonly** — ставится/снимается только restore-процедурой).
+- Ошибки: `404` неизвестный ключ (не в whitelist); `400` неверный формат value либо запись readonly-ключа; мутации в maintenance → `422`.
+- PATCH пишет аудит `SETTINGS_UPDATE` (ТЗ §14); значение читается другими сервисами через `getValue`.
 - COMMANDANT: нет доступа `[ТЗ §5.2]`.
 
 ### 16.20. Health
@@ -702,12 +710,14 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | 79 | POST | `/backups` | A | Backups |
 | 80 | GET | `/backups/:id` | A | Backups |
 | 81 | POST | `/backups/:id/restore` | A | Backups |
-| 82 | DELETE | `/backups/:id` | A | Backups |
-| 83 | GET | `/settings` | A | Settings |
-| 84 | GET | `/settings/:key` | A | Settings |
-| 85 | PATCH | `/settings/:key` | A | Settings |
-| 86 | GET | `/setup/status` | — | Setup |
-| 87 | POST | `/setup/first-admin` | — | Setup |
+| 82 | POST | `/backups/:id/restore/complete` | A | Backups |
+| 83 | POST | `/backups/:id/restore/abort` | A | Backups |
+| 84 | DELETE | `/backups/:id` | A | Backups |
+| 85 | GET | `/settings` | A | Settings |
+| 86 | GET | `/settings/:key` | A | Settings |
+| 87 | PATCH | `/settings/:key` | A | Settings |
+| 88 | GET | `/setup/status` | — | Setup |
+| 89 | POST | `/setup/first-admin` | — | Setup |
 
 `C*` — предположение до Q-USER-02 (по Q-USER-01 решение принято — R-D-39). Удаление корпусов/этажей/комнат не предусмотрено (Q-ROOM-04, решение R-D-46).
 
