@@ -1,6 +1,6 @@
 {
   "name": "dormitory-management",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Dormitory Management System — десктопная система управления студенческим общежитием",
   "main": "dist-electron/main.js",

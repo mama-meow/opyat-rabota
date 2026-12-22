@@ -1,4 +1,6 @@
 import Store from 'electron-store';
+import { app as electronApp } from 'electron';
+import { join } from 'node:path';
 
 export interface Settings {
   /** Адрес Backend, например `http://127.0.0.1:3200` (Q-OPS-03/R-D-15) */
@@ -8,18 +10,58 @@ export interface Settings {
   backendMode: 'local' | 'lan';
 }
 
+/**
+ * Стабильное имя проекта для `conf` (R-D-16). Раньше имя выводилось автоматически
+ * поиском `package.json` вверх от `module.parent` — в production-сборке этот поиск
+ * не находил `package.json` и запуск падал с ошибкой
+ * «Project name could not be inferred». Имя задаётся явно.
+ */
+const PROJECT_NAME = 'DormitoryManagement';
+
+/**
+ * Каталог для `settings.json`: `%APPDATA%\dormitory-management` — тот же, что
+ * `app.getPath('userData')` в главном процессе Electron. Каталог резолвится явно,
+ * чтобы расположение настроек не зависело от того, удаётся ли electron-store
+ * получить `userData` сам; при недоступности Electron берётся `%APPDATA%`
+ * с тем же именем каталога, что и у приложения (`name` в package.json).
+ */
+function resolveStoreCwd(): string | undefined {
+  try {
+    const dir = (electronApp as unknown as { getPath?: (name: string) => string } | undefined)?.getPath?.(
+      'userData',
+    );
+    if (dir) return dir;
+  } catch {
+    /* не главный процесс Electron (запуск вне Electron) — fallback ниже */
+  }
+  const appData = process.env.APPDATA;
+  return appData ? join(appData, 'dormitory-management') : undefined;
+}
+
 const StoreCtor = ((Store as unknown as { default?: typeof Store }).default ??
   Store) as typeof Store;
 
-export const store = new StoreCtor<Settings>({
+const defaults: Settings = {
+  backendUrl: 'http://127.0.0.1:3200',
+  backendPort: 3200,
+  backendMode: 'local',
+};
+
+/**
+ * Опции хранилища. `projectName` рантайм `electron-store` пробрасывает в `conf`
+ * (в типах electron-store он исключён, поэтому объявлен здесь явно).
+ * Объект описан отдельной константой, а не литералом в вызове: так он не
+ * попадает под проверку «лишних свойств» и при этом остаётся типизированным.
+ */
+const storeOptions = {
   name: 'settings',
-  defaults: {
-    backendUrl: 'http://127.0.0.1:3200',
-    backendPort: 3200,
-    backendMode: 'local',
-  },
+  projectName: PROJECT_NAME,
+  cwd: resolveStoreCwd(),
+  defaults,
   clearInvalidConfig: true,
-});
+};
+
+export const store = new StoreCtor<Settings>(storeOptions);
 
 /**
  * Адрес Backend (Q-OPS-03/R-D-15). Канонический источник — `backendUrl`;
