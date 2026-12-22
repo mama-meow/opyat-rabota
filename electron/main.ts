@@ -1,6 +1,8 @@
 import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import { join } from 'node:path';
 import { BackendManager } from './backend';
+import { store } from './config';
+import { ensureDatabaseReady } from './first-run';
 import { registerIpc } from './ipc';
 import { ensureDataDirs, ensureSecrets, getDataDir } from './secrets';
 
@@ -36,7 +38,10 @@ function createWindow(): void {
     },
   });
 
-  win.once('ready-to-show', () => win?.show());
+  win.once('ready-to-show', () => {
+    // DORMITORY_NO_WINDOW — headless-прогон scripts/verify-stage10.mjs (Э10)
+    if (!process.env.DORMITORY_NO_WINDOW) win?.show();
+  });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url);
@@ -62,7 +67,7 @@ if (!gotLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // Каталоги и секреты первого запуска (Q-SEC-01/R-D-17, Q-OPS-04/R-D-16)
     try {
       const dataDir = getDataDir();
@@ -75,6 +80,21 @@ if (!gotLock) {
       );
       app.quit();
       return;
+    }
+
+    // Первичная инициализация PostgreSQL (Э10, R-D-75): только локальный
+    // режим и prod (dev — npm-скрипты db:setup/prisma:migrate)
+    if (!isDev && store.get('backendMode') === 'local') {
+      const dataDir = getDataDir();
+      const outcome = await ensureDatabaseReady({
+        appPath: app.getAppPath(),
+        dataDir,
+        secretsFile: join(dataDir, 'secrets.env'),
+      });
+      if (outcome === 'quit') {
+        app.quit();
+        return;
+      }
     }
 
     registerIpc({ isDev, getManager, getWindow });

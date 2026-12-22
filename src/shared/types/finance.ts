@@ -148,6 +148,8 @@ export interface TariffListParams {
   status?: TariffStatus;
   /** Дата, на которую должен действовать тариф. */
   activeOn?: string;
+  /** Индивидуальные тарифы студента (ТЗ §9.2). */
+  studentId?: string;
   sort?: string;
 }
 
@@ -194,6 +196,8 @@ export interface CreateTariffPayload {
   description?: string | null;
   /** Дефолтный общий тариф — только один активный (R-D-26). */
   isDefault?: boolean;
+  /** Индивидуальный тариф студента (ТЗ §9.2); не совместим с isDefault. */
+  studentId?: string | null;
 }
 
 export interface UpdateTariffPayload {

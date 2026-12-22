@@ -329,6 +329,7 @@ function RegisterPaymentDialog({
   const [amount, setAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(localToday());
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
+  const [relatedPeriodStart, setRelatedPeriodStart] = useState('');
   const [description, setDescription] = useState('');
   const [manual, setManual] = useState(false);
   const [allocations, setAllocations] = useState<Record<string, string>>({});
@@ -374,6 +375,7 @@ function RegisterPaymentDialog({
         amount,
         paymentDate,
         paymentMethod,
+        ...(relatedPeriodStart ? { relatedPeriodStart } : {}),
         ...(description ? { description } : {}),
       };
       if (manual && isAdmin) {
@@ -385,6 +387,7 @@ function RegisterPaymentDialog({
       setStudentId('');
       setAmount('');
       setDescription('');
+      setRelatedPeriodStart('');
       setManual(false);
       setAllocations({});
       onSaved();
@@ -470,6 +473,18 @@ function RegisterPaymentDialog({
           />
         </Field>
       </div>
+      <Field
+        label="Связанный расчётный период (необязательно, ТЗ §9.4)"
+        htmlFor="pay-period"
+      >
+        <input
+          id="pay-period"
+          type="date"
+          value={relatedPeriodStart}
+          onChange={(e) => setRelatedPeriodStart(e.target.value)}
+          className={inputClass}
+        />
+      </Field>
       <Field label="Способ оплаты" htmlFor="pay-method-select">
         <select
           id="pay-method-select"
@@ -575,6 +590,12 @@ function PaymentDetailDialog({
         <dd className="text-slate-900">
           <PaymentStatusBadge status={row.status} />
         </dd>
+        {row.relatedPeriodStart && (
+          <>
+            <dt className="text-slate-500">Связанный период</dt>
+            <dd className="text-slate-900">с {formatDateRu(row.relatedPeriodStart)}</dd>
+          </>
+        )}
         {row.description && (
           <>
             <dt className="text-slate-500">Описание</dt>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, Pencil, Plus, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Plus, Search } from 'lucide-react';
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/services/auth';
@@ -33,6 +33,7 @@ export function StructuresPage() {
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<DormitoryView | null>(null);
 
@@ -41,15 +42,21 @@ export function StructuresPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const params = useMemo(() => ({ search, limit: 100 }), [search]);
+  useEffect(() => {
+    setPage(0);
+  }, [search]);
 
-  const { data, isLoading, error, refetch } = useQuery({
+  const params = useMemo(() => ({ search, page: page + 1, limit: 20 }), [search, page]);
+
+  const { data, isLoading, error } = useQuery({
     queryKey: ['dormitories', params],
     queryFn: () => fetchDormitories(params),
     placeholderData: keepPreviousData,
   });
 
   const rows = data?.data ?? [];
+  const meta = data?.meta;
+  const pageCount = meta?.totalPages ?? 0;
 
   const openCreate = () => {
     setEditing(null);
@@ -195,7 +202,30 @@ export function StructuresPage() {
       </div>
 
       {data && (
-        <div className="text-sm text-slate-600">Всего общежитий: {data.meta.total}</div>
+        <div className="flex items-center justify-between text-sm text-slate-600">
+          <span>
+            Всего общежитий: {meta?.total ?? 0} · Страница {meta?.page ?? 1} из{' '}
+            {Math.max(pageCount, 1)}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              className="bg-slate-100 px-3 py-1.5 text-slate-700 hover:bg-slate-200"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Назад
+            </Button>
+            <Button
+              className="bg-slate-100 px-3 py-1.5 text-slate-700 hover:bg-slate-200"
+              disabled={page + 1 >= pageCount}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Вперёд
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
       )}
 
       <EntityFormDialog

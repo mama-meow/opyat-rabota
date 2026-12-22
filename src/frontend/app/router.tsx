@@ -16,6 +16,7 @@ import { FinancePage } from '../pages/Finance/FinancePage';
 import { ReportsPage } from '../pages/Reports/ReportsPage';
 import { AuditPage } from '../pages/Audit/AuditPage';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
+import { UsersPage } from '../pages/Users/UsersPage';
 
 function LoadingScreen() {
   return (
@@ -67,7 +68,7 @@ export function AppRoutes() {
         <Route path="/accommodations" element={<AccommodationsPage />} />
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/users" element={<PlaceholderPage title="Пользователи" />} />
+        <Route path="/users" element={<UsersPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/login" element={<Navigate to="/" replace />} />

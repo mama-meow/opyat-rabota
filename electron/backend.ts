@@ -157,6 +157,8 @@ export class BackendManager {
         PORT: String(port),
         HOST: mode === 'lan' ? '0.0.0.0' : '127.0.0.1',
         DORMITORY_DATA_DIR: dataDir,
+        // каталог установки: резолвинг resources/fonts в PDF-экспорте (R-D-67)
+        DORMITORY_APP_PATH: appPath,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

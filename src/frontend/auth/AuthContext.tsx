@@ -23,6 +23,8 @@ interface AuthContextValue {
   loading: boolean;
   /** В БД ещё нет пользователей — нужен setup первого администратора. */
   setupNeeded: boolean;
+  /** Вызывается после создания первого ADMIN: снимает режим setup (R-D-37). */
+  completeSetup(): void;
   login(username: string, password: string): Promise<void>;
   logout(): Promise<void>;
 }
@@ -40,30 +42,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    void (async () => {
-      try {
-        const status = await fetchSetupStatus();
-        if (!alive) return;
-        setSetupNeeded(status.needsSetup);
+    /**
+     * Опрос setup-статуса с повторами: окно Renderer создаётся раньше, чем
+     * Backend поднимается (первый запуск/спавн) — единичная попытка терялась
+     * бы в catch и приложение навсегда оставалось на Login вместо Setup.
+     */
+    const bootstrap = async (): Promise<void> => {
+      while (alive && attempt < 60) {
+        try {
+          const status = await fetchSetupStatus();
+          if (!alive) return;
+          setSetupNeeded(status.needsSetup);
 
-        if (!status.needsSetup && getToken()) {
-          try {
-            const me = await fetchMe();
-            if (alive) setUser(me);
-          } catch {
-            clearToken();
+          if (!status.needsSetup && getToken()) {
+            try {
+              const me = await fetchMe();
+              if (alive) setUser(me);
+            } catch {
+              clearToken();
+            }
           }
+          break;
+        } catch {
+          /* Backend ещё не готов — повторяем через 1.5 с */
+          attempt += 1;
+          if (!alive) return;
+          await new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 1500);
+          });
         }
-      } catch {
-        /* Backend недоступен — страница покажет статус подключения */
-      } finally {
-        if (alive) setLoading(false);
       }
-    })();
+      if (alive) setLoading(false);
+    };
+
+    void bootstrap();
 
     return () => {
       alive = false;
+      if (timer) clearTimeout(timer);
     };
   }, []);
 
@@ -80,9 +99,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const completeSetup = useCallback(() => {
+    setSetupNeeded(false);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, loading, setupNeeded, login, logout }),
-    [user, loading, setupNeeded, login, logout],
+    () => ({ user, loading, setupNeeded, completeSetup, login, logout }),
+    [user, loading, setupNeeded, completeSetup, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

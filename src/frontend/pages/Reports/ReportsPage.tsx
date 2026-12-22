@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { BuildingView } from '@shared/types/structures';
 import type { StudentListItem } from '@shared/types/students';
 import type {
@@ -61,6 +61,8 @@ export function ReportsPage() {
   const [buildingId, setBuildingId] = useState('');
   const [status, setStatus] = useState('');
   const [studentId, setStudentId] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [groupId, setGroupId] = useState('');
   const [exporting, setExporting] = useState<ReportExportFormat | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -75,8 +77,9 @@ export function ReportsPage() {
     if (buildingId && usesBuilding(scope, type)) q.buildingId = buildingId;
     if (status && statusOptions(scope, type).length > 0) q.status = status;
     if (studentId && usesStudent(scope, type)) q.studentId = studentId;
+    if (groupId && scope === 'students') q.groupId = groupId;
     return q;
-  }, [scope, type, dateFrom, dateTo, buildingId, status, studentId]);
+  }, [scope, type, dateFrom, dateTo, buildingId, status, studentId, groupId]);
 
   const needsStudent = usesStudent(scope, type);
   const periodAllowed = PERIOD_TYPES.has(`${scope}:${type}`);
@@ -94,10 +97,27 @@ export function ReportsPage() {
   });
 
   const students = useQuery({
-    queryKey: ['reports', 'students'],
-    queryFn: () => fetchStudents({ limit: 100, sort: 'lastName:asc' }),
+    queryKey: ['reports', 'students', studentSearch],
+    queryFn: () =>
+      fetchStudents({ limit: 100, sort: 'lastName:asc', search: studentSearch }),
     enabled: needsStudent,
+    placeholderData: keepPreviousData,
   });
+
+  /** Опции фильтра «Группа»: distinct studentGroup (GET /students, отдельного справочника нет). */
+  const groupOptions = useQuery({
+    queryKey: ['reports', 'group-options'],
+    queryFn: () => fetchStudents({ limit: 100, sort: 'studentGroup:asc' }),
+    enabled: scope === 'students',
+    staleTime: 5 * 60 * 1000,
+  });
+  const groups = useMemo(() => {
+    const distinct = new Set<string>();
+    for (const row of groupOptions.data?.data ?? []) {
+      if (row.studentGroup) distinct.add(row.studentGroup);
+    }
+    return [...distinct].sort();
+  }, [groupOptions.data]);
 
   function resetFilters(nextScope: ReportScope, nextType: ReportType): void {
     setScope(nextScope);
@@ -107,6 +127,8 @@ export function ReportsPage() {
     setBuildingId('');
     setStatus('');
     setStudentId('');
+    setStudentSearch('');
+    setGroupId('');
     setMessage(null);
   }
 
@@ -263,6 +285,42 @@ export function ReportsPage() {
             </div>
           )}
 
+          {scope === 'students' && groups.length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-slate-600" htmlFor="rep-group">
+                Группа
+              </label>
+              <select
+                id="rep-group"
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                className={`${inputClass} mt-1 w-48`}
+              >
+                <option value="">Все группы</option>
+                {groups.map((group) => (
+                  <option key={group} value={group}>
+                    {group}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {needsStudent && (
+            <div>
+              <label className="block text-xs font-medium text-slate-600" htmlFor="rep-student-search">
+                Поиск студента
+              </label>
+              <input
+                id="rep-student-search"
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                placeholder="Фамилия…"
+                className={`${inputClass} mt-1 w-44`}
+              />
+            </div>
+          )}
+
           {needsStudent && (
             <div>
               <label className="block text-xs font-medium text-slate-600" htmlFor="rep-student">
@@ -281,6 +339,11 @@ export function ReportsPage() {
                   </option>
                 ))}
               </select>
+              {(students.data?.data ?? []).length === 0 && studentSearch && (
+                <span className="mt-1 block text-xs text-slate-500">
+                  По запросу «{studentSearch}» ничего не найдено.
+                </span>
+              )}
             </div>
           )}
         </div>

@@ -187,6 +187,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 | GET | `/users/:id` | Карточка | A |
 | PATCH | `/users/:id` | Обновить (fullName, roleId, isActive, password — отдельно) | A |
 | POST | `/users/:id/reset-password` | Админ-сброс пароля | A |
+| GET | `/roles` | Справочник ролей `{ id, code, name, description }` — нужен UI для `roleId` в PATCH | A |
 
 - Create DTO: `{ username, password, fullName?, role: "ADMIN"|"COMMANDANT" }`
 - Пример: `{ "username": "commandant1", "password": "******", "fullName": "Иванов И.И.", "role": "COMMANDANT" }`
@@ -394,7 +395,7 @@ Query: `page` (≥1, default 1), `limit` (1–100, default 20). Ответ — `
 
 | Метод | URL | Назначение | Роли |
 |---|---|---|---|
-| GET | `/tariffs` | Список: `filter[status]`, `filter[activeOn]` (дата) | A, C |
+| GET | `/tariffs` | Список: `filter[status]`, `filter[activeOn]` (дата), `filter[studentId]` (индивидуальные тарифы) | A, C |
 | POST | `/tariffs` | Создать | A |
 | GET | `/tariffs/:id` | Карточка | A, C |
 | PATCH | `/tariffs/:id` | Обновить → **создаёт новую версию** (закрывает validTo старой) §18.6 | A |

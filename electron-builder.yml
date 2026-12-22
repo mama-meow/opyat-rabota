@@ -1,17 +1,40 @@
+# Сборка установщика Windows (Э10, DEVELOPMENT_PLAN §10/§Э10).
+# Прод-сборка: frontend (vite) → backend (tsc) → electron (esbuild) → NSIS.
+# Данные пользователя не входят в пакет: %LOCALAPPDATA%\DormitoryManagement
+# (Q-OPS-04/R-D-16), PostgreSQL — отдельно (Q-OPS-01/R-D-14).
 appId: ru.dormitory.management
 productName: DormitoryManagement
 directories:
   output: release
-# Backend спавнится как дочерний процесс из app.getAppPath() — asar недоступен Node
+# Backend спавнится дочерним процессом из app.getAppPath() — asar недоступен Node
 asar: false
 files:
   - dist-electron/**
   - dist/frontend/**
   - dist/backend/**
+  # общий код backend (src/shared → dist/shared): модули dist/backend
+  # require его через ../../.. — без него MODULE_NOT_FOUND в проде
+  - dist/shared/**
+  - prisma/schema.prisma
+  - prisma/migrations/**
+  - prisma/seed.mjs
+  - resources/**
   - package.json
+# node_modules (production) electron-builder добавляет автоматически:
+# включает prisma CLI + engines — нужен для migrate deploy при первом
+# запуске и обновлении (Э10)
+# .prisma (dot-каталог сгенерированного Prisma Client) коллектор node_modules
+# не берёт — копируем явно, без него @prisma/client не резолвится (сид/Backend)
+extraResources:
+  - from: node_modules/.prisma
+    to: app/node_modules/.prisma
 win:
   target: nsis
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Dormitory Management
+  # данные в %LOCALAPPDATA% не удаляются при удалении приложения (R-D-16)
+  deleteAppDataOnUninstall: false

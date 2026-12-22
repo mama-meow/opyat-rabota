@@ -128,6 +128,8 @@ export function AccommodationsPage() {
       columnHelper.accessor('fullName', {
         id: 'fullName',
         header: 'Студент',
+        // Сортировка по ФИО не в whitelist GET /accommodations (только даты/статус)
+        enableSorting: false,
       }),
       columnHelper.accessor(
         (row) => `${row.buildingName}, комн. ${row.roomNumber}`,

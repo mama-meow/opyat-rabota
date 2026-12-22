@@ -11,7 +11,7 @@ import { ApiError, createFirstAdmin } from '@/services/auth';
  * Обвязка окном setup-wizard Electron — Э10 (R-D-37).
  */
 export function SetupPage() {
-  const { login } = useAuth();
+  const { login, completeSetup } = useAuth();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState('');
@@ -46,6 +46,8 @@ export function SetupPage() {
         password,
         fullName: fullName.trim() || undefined,
       });
+      // Режим setup снимаем до входа: роутер иначе вернул бы обратно на /setup
+      completeSetup();
       await login(uname, password);
       navigate('/', { replace: true });
     } catch (err) {

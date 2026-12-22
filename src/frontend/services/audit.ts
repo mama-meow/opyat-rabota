@@ -1,7 +1,7 @@
 import { API_PREFIX } from '@shared/constants/api';
 import type { AuditLogItem } from '@shared/types/audit';
 import type { PageMeta } from '@shared/types/students';
-import { request } from './auth';
+import { requestList } from './auth';
 
 export interface AuditLogQuery {
   page?: number;
@@ -17,6 +17,10 @@ export interface AuditLogQuery {
 /**
  * Журнал действий (API §16.17, ТЗ §12): только чтение, доступ A
  * (проверяет Backend). Изменение и удаление записей через API отсутствуют.
+ *
+ * Ответ Backend — `{ data, meta }`: распаковывать через `request` нельзя
+ * (он вернул бы только массив и потерял meta → страница всегда пуста),
+ * поэтому общий хелпер `requestList`.
  */
 export function fetchAuditLogs(query: AuditLogQuery): Promise<{
   data: AuditLogItem[];
@@ -32,7 +36,7 @@ export function fetchAuditLogs(query: AuditLogQuery): Promise<{
   if (query.dateFrom) params.dateFrom = query.dateFrom;
   if (query.dateTo) params.dateTo = query.dateTo;
 
-  return request<{ data: AuditLogItem[]; meta: PageMeta }>({
+  return requestList<AuditLogItem>({
     method: 'GET',
     path: `${API_PREFIX}/audit-logs`,
     query: params,

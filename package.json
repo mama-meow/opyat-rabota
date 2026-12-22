@@ -25,6 +25,7 @@
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pdfkit": "^0.21.0",
+    "prisma": "^6.19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.93.0",
@@ -53,7 +54,6 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "jest": "^30.5.2",
-    "prisma": "^6.19.3",
     "supertest": "^7.3.2",
     "tailwindcss": "^4.3.5",
     "ts-jest": "^29.4.15",
@@ -71,6 +71,7 @@
     "build:frontend": "vite build",
     "build:backend": "tsc -p tsconfig.backend.json",
     "build:electron": "node scripts/build-electron.mjs",
+    "dist": "npm run build && electron-builder --win nsis",
     "typecheck": "tsc -p tsconfig.backend.json --noEmit && tsc -p tsconfig.frontend.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "npm run build:backend && npm run test:unit && npm run smoke",
     "test:unit": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
@@ -80,7 +81,8 @@
     "db:setup": "tsx scripts/setup-db.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "node scripts/migrate.mjs",
-    "db:seed": "tsx prisma/seed.ts",
+    "db:seed": "node prisma/seed.mjs",
+    "db:seed:test": "node scripts/seed-test-data.mjs",
     "verify:stage2": "node scripts/verify-stage2.mjs",
     "verify:stage3": "npm run build:backend && node scripts/verify-stage3.mjs",
     "verify:stage4": "npm run build:backend && node scripts/verify-stage4.mjs",
@@ -88,10 +90,11 @@
     "verify:stage6": "npm run build:backend && node scripts/verify-stage6.mjs",
     "verify:stage7": "npm run build:backend && node scripts/verify-stage7.mjs",
     "verify:stage8": "npm run build:backend && node scripts/verify-stage8.mjs",
-    "verify:stage9": "npm run build:backend && node scripts/verify-stage9.mjs"
+    "verify:stage9": "npm run build:backend && node scripts/verify-stage9.mjs",
+    "verify:stage10": "npm run dist && node scripts/verify-stage10.mjs"
   },
   "prisma": {
-    "seed": "tsx prisma/seed.ts"
+    "seed": "node prisma/seed.mjs"
   },
   "jest": {
     "testEnvironment": "node",

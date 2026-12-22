@@ -63,6 +63,7 @@ export function fetchTariffs(
   if (params.limit) query.limit = params.limit;
   if (params.status) query['filter[status]'] = params.status;
   if (params.activeOn) query['filter[activeOn]'] = params.activeOn;
+  if (params.studentId) query['filter[studentId]'] = params.studentId;
   if (params.sort) query.sort = params.sort;
   return requestList<TariffView>({ method: 'GET', path: `${BASE}/tariffs`, query });
 }

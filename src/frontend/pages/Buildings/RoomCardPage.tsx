@@ -404,8 +404,7 @@ export function RoomCardPage() {
           <div className="px-4 py-8 text-center">
             <p className="text-sm font-medium text-slate-700">Записей нет</p>
             <p className="mt-1 text-sm text-slate-500">
-              История появится после этапа «Заселение» (Э6) — сейчас это реальное состояние
-              данных.
+              Записей о проживании в этой комнате пока нет.
             </p>
           </div>
         ) : (

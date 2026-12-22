@@ -1,15 +1,20 @@
 /**
- * Сид Этапа 2 (DEVELOPMENT_PLAN §Э2 п.4, Q-OPS-02):
- * справочник ролей ADMIN и COMMANDANT. Идемпотентен (upsert по code).
- * Первый администратор создаётся setup-wizard Electron (Э7+), не здесь.
- * Запуск: npm run db:seed (prisma migrate dev запускает автоматически).
+ * Сид Этапа 2 (DEVELOPMENT_PLAN §Э2 п.4, Q-OPS-02): справочник ролей
+ * ADMIN и COMMANDANT. Идемпотентен (upsert по code). Первый администратор
+ * создаётся setup-wizard (R-D-37), не здесь.
+ *
+ * Единственный сид для dev и prod (Э10): plain Node без tsx — запускается
+ * `node prisma/seed.mjs` (npm run db:seed, `prisma db seed`, первый запуск
+ * установленного приложения). DATABASE_URL — из окружения либо из secrets.env.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { PrismaClient } from '@prisma/client';
 
-// DATABASE_URL из secrets.env, если не задан в окружении (как в scripts/migrate.mjs)
+const require = createRequire(import.meta.url);
+const { PrismaClient } = require('@prisma/client');
+
 if (!process.env.DATABASE_URL) {
   const dataDir =
     process.env.DORMITORY_DATA_DIR ||
@@ -34,9 +39,9 @@ const ROLES = [
     name: 'Комендант',
     description: 'Оперативная работа: студенты, заселение, начисления, платежи',
   },
-] as const;
+];
 
-async function main(): Promise<void> {
+async function main() {
   for (const role of ROLES) {
     await prisma.role.upsert({
       where: { code: role.code },

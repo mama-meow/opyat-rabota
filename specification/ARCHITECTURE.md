@@ -242,11 +242,12 @@ flowchart LR
 
 1. `app.requestSingleInstanceLock()` — защита от двух экземпляров.
 2. Загрузка конфигурации (Electron Store): `backendUrl`, `backendPort`, `backendMode` (`local` | `lan`).
-3. **Запуск Backend** (см. §5.4).
-4. Создание `BrowserWindow` с политиками безопасности.
-5. Регистрация IPC-обработчиков (white-list).
-6. Мониторинг состояния Backend; при падении — перезапуск/экран ошибки.
-7. При выходе: корректное завершение **только** дочернего процесса Backend.
+3. **Первичная инициализация PostgreSQL** (prod + `local`, §9.6): проверка СУБД, `prisma migrate deploy`, сид; при проблемах — диалог/окно-мастер (`electron/first-run/`).
+4. **Запуск Backend** (см. §5.4).
+5. Создание `BrowserWindow` с политиками безопасности.
+6. Регистрация IPC-обработчиков (white-list).
+7. Мониторинг состояния Backend; при падении — перезапуск/экран ошибки.
+8. При выходе: корректное завершение **только** дочернего процесса Backend.
 
 ### 5.2. Renderer Process
 
@@ -416,6 +417,8 @@ src/backend/
 - `prisma/schema.prisma`, `datasource` c `schemas = ["public", "finance"]` (multiSchema).
 - Модели finance-сущностей — `@@schema("finance")`.
 - Prisma Client — только в Backend.
+- Сид ролей (ADMIN/COMMANDANT) — `prisma/seed.mjs` (plain Node, единый для dev и прод: `npm run db:seed`, `prisma.seed`, первый запуск установленного приложения); `prisma` — в production-зависимостях (нужен CLI для `migrate deploy` в проде).
+- Генерация клиента `prisma generate` → `node_modules/.prisma` — в прод-пакет копируется отдельно (`extraResources` в `electron-builder.yml`), т.к. коллектор node_modules dot-каталоги не берёт.
 
 ### 7.3. Схемы
 
@@ -493,6 +496,16 @@ src/backend/
 - Не зависит от локальности: единый REST-контракт (`API_SPECIFICATION.md`).
 - Масштабирование клиентов — горизонтальное (N Electron → 1 Backend); Backend — один (Modular Monolith).
 - Переход PostgreSQL на отдельную машину — смена `DATABASE_URL` Backend (без изменения кода).
+
+### 9.6. Установка, обновление и первый запуск (Этап 10)
+
+- **Установщик:** NSIS через electron-builder (`electron-builder.yml`), команда `npm run dist` → `release/Dormitory Management Setup <версия>.exe`; установка per-user (без прав администратора), тихий режим `/S`, выбор каталога, ярлыки рабочего стола и меню «Пуск».
+- **Состав пакета:** `dist-electron`, `dist/frontend`, `dist/backend`, **`dist/shared`** (общий код Backend — модули `dist/backend` require его через `../../..`), `prisma/` (schema, migrations, seed.mjs), `resources/` (INSTALLATION.txt, шрифты), production `node_modules`, в т.ч. Prisma CLI + engines (нужны для `migrate deploy`; интерпретатор — сам Electron через `ELECTRON_RUN_AS_NODE`, системный Node не требуется) и `node_modules/.prisma` (сгенерированный Prisma Client, `extraResources`).
+- **Данные — вне пакета:** `%LOCALAPPDATA%\DormitoryManagement` (Q-OPS-04/R-D-16): установка, обновление и удаление приложения данные и БД не затрагивают (`deleteAppDataOnUninstall: false`).
+- **Первичная инициализация PostgreSQL (R-D-75, `electron/first-run/`):** до spawn Backend, только prod + `backendMode = local` (dev — npm-скриптами): TCP-проверка СУБД → `prisma migrate deploy` → сид; при недоступности СУБД, неверных данных `secrets.env`, отсутствии роли/БД — диалог с кнопкой «Открыть инструкцию» (`resources/INSTALLATION.txt`, R-D-14) и «Повторить» либо окно-мастер: **«Настроить автоматически»** (однократный ввод пароля суперпользователя → роль/БД со случайным паролем R-D-17, пароль не сохраняется → migrate + сид) или **«Я настрою сам»** (шаблон SQL без пароля роли + «Повторить проверку»). Ядро — `electron/first-run/core.ts` без импорта `electron`: общий код мастера и CLI `scripts/first-run/init-db.ts` (без дублирования); имена роли/БД — только безопасный набор символов, SQL автонастройки — через stdin psql (пароль в env, не в argv).
+- **Headless-режим проверки:** `DORMITORY_NO_WINDOW=1` — окна не показываются, ошибки инициализации → журнал `[first-run]` и завершение без диалогов (используется `scripts/verify-stage10.mjs`).
+- **Обновление:** установщик запускается поверх старой версии; при первом запуске новой версии миграции применяются автоматически (идемпотентный `migrate deploy`), данные и БД сохраняются (риск R11).
+- **Проверка:** `npm run verify:stage10` — тихая установка → состав пакета → автонастройка на временной роли/БД (dev-кластер не затрагивается) → первый запуск/перезапуск/запуск после обновления (health) → отказ при недоступной БД (R-D-14) → офлайн → тихое удаление (ярлык и файлы удалены, данные целы).
 
 ---
 
@@ -601,9 +614,16 @@ src/backend/
 ```
 dormitory-management/
 ├── electron/
-│   ├── main.ts                  # Main Process: окна, spawn Backend, IPC
+│   ├── main.ts                  # Main Process: окна, first-run, spawn Backend, IPC
+│   ├── backend.ts               # BackendManager: health-check, spawn/kill, PID-файл
 │   ├── preload.ts               # contextBridge white-list
 │   ├── ipc/                     # обработчики IPC-каналов
+│   ├── first-run/               # инициализация PostgreSQL (Э10, R-D-75)
+│   │   ├── core.ts              #   ядро без импорта electron (общее с CLI)
+│   │   ├── wizard.ts            #   окно-мастера «авто / я настрою сам»
+│   │   ├── index.ts             #   оркестратор ensureDatabaseReady (headless)
+│   │   └── preload.ts           #   preload окна мастера
+│   ├── secrets.ts               # каталоги данных, secrets.env (R-D-17)
 │   └── config.ts                # чтение Electron Store / путей
 ├── src/
 │   ├── frontend/
@@ -629,9 +649,10 @@ dormitory-management/
 │       └── constants/           # роли, статусы, коды ошибок
 ├── prisma/
 │   ├── schema.prisma            # эталон схемы (Э2)
-│   ├── seed.ts                  # сид ролей
+│   ├── seed.mjs                 # сид ролей (plain Node, dev и прод)
 │   └── migrations/
 ├── resources/
+│   ├── INSTALLATION.txt         # инструкция для пользователя (R-D-14, Э10)
 │   ├── fonts/                   # TTF для PDFKit (кириллица)
 │   └── icons/
 ├── storage/                     # разработка: фото, документы, бэкапы (gitignored)
@@ -639,7 +660,8 @@ dormitory-management/
 │   ├── unit/
 │   ├── integration/
 │   └── e2e/                     # (опц.) сценарии
-├── scripts/                     # migrate.mjs, verify-stage2.mjs (КП-2), setup-db, сборка
+├── scripts/                     # migrate/setup-db, verify-stage2…10 (КП),
+│                                # first-run/init-db.ts (CLI автонастройки, Э10)
 ├── package.json
 ├── tsconfig.json (+ проекты: electron, frontend, backend)
 ├── vite.config.ts

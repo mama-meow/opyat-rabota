@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Pencil, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/services/auth';
 import { createTariff, fetchTariffs, updateTariff } from '@/services/finance';
+import { fetchStudents } from '@/services/students';
 import type { TariffView } from '@shared/types/finance';
 import { Field, Modal, inputClass } from './Modal';
 import { formatDateRu, formatRub } from './format';
@@ -224,6 +225,9 @@ function TariffDialog({
   const [validTo, setValidTo] = useState('');
   const [description, setDescription] = useState('');
   const [isDefault, setIsDefault] = useState(false);
+  /** Индивидуальный тариф (ТЗ §9.2): только при создании, PATCH его не принимает. */
+  const [studentId, setStudentId] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -238,9 +242,23 @@ function TariffDialog({
     setValidTo(record?.validTo ?? '');
     setDescription(record?.description ?? '');
     setIsDefault(record?.isDefault ?? false);
+    setStudentId(record?.studentId ?? '');
+    setStudentSearch('');
     setError('');
     setBusy(false);
   }
+
+  const studentsQuery = useQuery({
+    queryKey: ['tariffs', 'dialog-students', studentSearch],
+    queryFn: () =>
+      fetchStudents({
+        status: 'ACTIVE',
+        search: studentSearch,
+        limit: 50,
+        sort: 'lastName:asc',
+      }),
+    enabled: open && !record,
+  });
 
   const canSubmit = Boolean(name && amount && validFrom && !busy);
 
@@ -264,7 +282,9 @@ function TariffDialog({
           validFrom,
           validTo: validTo || null,
           description: description || null,
-          isDefault,
+          // Дефолтный тариф — только общий (ck_tariff_default_global)
+          isDefault: studentId ? false : isDefault,
+          studentId: studentId || null,
         });
       }
       onSaved();
@@ -354,14 +374,50 @@ function TariffDialog({
         />
       </Field>
       {!record && (
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            checked={isDefault}
-            onChange={(e) => setIsDefault(e.target.checked)}
-          />
-          Дефолтный общий тариф (только один активный)
-        </label>
+        <>
+          <Field
+            label="Индивидуальный тариф для студента (необязательно)"
+            htmlFor="tar-student-search"
+          >
+            <input
+              id="tar-student-search"
+              value={studentSearch}
+              onChange={(e) => setStudentSearch(e.target.value)}
+              placeholder="Поиск по фамилии…"
+              className={inputClass}
+            />
+            <select
+              value={studentId}
+              onChange={(e) => setStudentId(e.target.value)}
+              className={`${inputClass} mt-2`}
+              aria-label="Студент индивидуального тарифа"
+            >
+              <option value="">Общий тариф (для всех студентов)</option>
+              {(studentsQuery.data?.data ?? []).map((student) => (
+                <option key={student.id} value={student.id}>
+                  {[student.lastName, student.firstName, student.middleName]
+                    .filter(Boolean)
+                    .join(' ')}
+                </option>
+              ))}
+            </select>
+            {studentsQuery.isError && (
+              <span className="mt-1 block text-xs text-red-600">
+                Не удалось загрузить список студентов.
+              </span>
+            )}
+          </Field>
+          {!studentId && (
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={isDefault}
+                onChange={(e) => setIsDefault(e.target.checked)}
+              />
+              Дефолтный общий тариф (только один активный)
+            </label>
+          )}
+        </>
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
     </Modal>

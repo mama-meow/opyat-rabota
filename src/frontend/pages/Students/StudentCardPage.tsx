@@ -15,6 +15,7 @@ import {
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/services/auth';
+import { fetchTariffs } from '@/services/finance';
 import {
   DOCUMENT_ACCEPT,
   archiveStudent,
@@ -95,6 +96,13 @@ export function StudentCardPage() {
   const historyQuery = useQuery({
     queryKey: ['student', id, 'financial-history'],
     queryFn: () => fetchFinancialHistory(id),
+    enabled: Boolean(id) && tab === 'finance',
+  });
+
+  /** Индивидуальный тариф студента (ТЗ §9.2): Tariff.studentId. */
+  const tariffQuery = useQuery({
+    queryKey: ['tariffs', 'student', id],
+    queryFn: () => fetchTariffs({ studentId: id, status: 'ACTIVE', limit: 10 }),
     enabled: Boolean(id) && tab === 'finance',
   });
 
@@ -425,6 +433,29 @@ export function StudentCardPage() {
             />
           </div>
 
+          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Индивидуальный тариф
+            </div>
+            {tariffQuery.isLoading ? (
+              <p className="mt-2 text-sm text-slate-500">Загрузка…</p>
+            ) : (tariffQuery.data?.data ?? []).length === 0 ? (
+              <p className="mt-2 text-sm text-slate-600">
+                Не назначен — применяется общий тариф общежития.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-1">
+                {(tariffQuery.data?.data ?? []).map((tariff) => (
+                  <li key={tariff.id} className="text-sm text-slate-700">
+                    <span className="font-medium">{tariff.name}</span> — {tariff.amount} ₽/мес, с{' '}
+                    {formatDate(tariff.validFrom)}
+                    {tariff.validTo ? ` по ${formatDate(tariff.validTo)}` : ' (бессрочно)'}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
           {historyQuery.isLoading ? (
             <div className="px-4 py-8 text-center text-sm text-slate-500">Загрузка…</div>
           ) : historyQuery.isError ? (
@@ -432,7 +463,7 @@ export function StudentCardPage() {
           ) : (historyQuery.data?.items ?? []).length === 0 ? (
             <EmptyState
               title="Финансовых записей нет"
-              hint="Начисления и платежи появятся после внедрения финансового модуля (Этап 7)."
+              hint="Начисления и платежи появятся после проведения начислений и регистрации оплат."
             />
           ) : (
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">

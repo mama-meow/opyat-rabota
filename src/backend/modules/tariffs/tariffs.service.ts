@@ -79,6 +79,16 @@ export class TariffsService {
       ];
     }
 
+    const studentId = filterValue(query, 'studentId');
+    if (studentId !== undefined && studentId !== '') {
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(studentId)
+      ) {
+        throw new BadRequestException('filter[studentId]: ожидается UUID студента.');
+      }
+      where.studentId = studentId;
+    }
+
     const sort = parseSortParam(query.sort, SORTABLE_FIELDS);
     const orderBy: Prisma.TariffOrderByWithRelationInput[] = sort
       ? [{ [sort.field]: sort.direction } as Prisma.TariffOrderByWithRelationInput]

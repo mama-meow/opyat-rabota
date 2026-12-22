@@ -4,7 +4,11 @@ import { rmSync } from 'node:fs';
 const watch = process.argv.includes('--watch');
 
 const options = {
-  entryPoints: ['electron/main.ts', 'electron/preload.ts'],
+  entryPoints: {
+    main: 'electron/main.ts',
+    preload: 'electron/preload.ts',
+    'first-run-preload': 'electron/first-run/preload.ts',
+  },
   outdir: 'dist-electron',
   bundle: true,
   platform: 'node',

@@ -21,6 +21,7 @@ import {
   prepareRestore,
 } from '@/services/backups';
 import type { BackupItem } from '@shared/types/backups';
+import { backupsRefetchInterval } from '@shared/backup-polling';
 import { ConfirmDialog } from '../Students/ConfirmDialog';
 
 const POLICY_LABELS: Record<string, string> = {
@@ -62,12 +63,13 @@ export function SettingsPage() {
   const backupsQuery = useQuery({
     queryKey: ['backups'],
     queryFn: fetchBackups,
-    // polling RUNNING-копии (Q-BKP-03): 1.5 с, иначе без автообновления
-    refetchInterval: (query) =>
-      query.state.data?.data.some((item) => item.status === 'RUNNING') ? 1500 : false,
+    // polling RUNNING-копии (Q-BKP-03): 1.5 с, иначе без автообновления.
+    // Данные здесь — массив (request уже распаковал `{ data }`), а не `{ data }`.
+    refetchInterval: (query) => backupsRefetchInterval(query.state.data),
   });
 
-  const settings = settingsQuery.data?.data ?? [];
+  // `?? []` покрывает и undefined (загрузка/ошибка), и null из unwrapData
+  const settings = settingsQuery.data ?? [];
   const maintenance =
     settings.find((item) => item.key === 'system.maintenance')?.value === true;
   const policyRow = settings.find((item) => item.key === 'finance.partialMonthPolicy');
@@ -85,7 +87,7 @@ export function SettingsPage() {
     }
   }, [scheduleRow]);
 
-  const backups = backupsQuery.data?.data ?? [];
+  const backups = backupsQuery.data ?? [];
   const anyRunning = backups.some((item) => item.status === 'RUNNING');
   const busy = restoreBusy || maintenance;
 
@@ -241,6 +243,17 @@ export function SettingsPage() {
         </div>
       )}
 
+      {/* Ошибки/загрузка настроек: показываем отдельно от списка копий,
+          чтобы сбой одного запроса не прятал данные другого */}
+      {settingsQuery.isError && (
+        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          Не удалось загрузить настройки: {errorText(settingsQuery.error, 'сервер недоступен.')}
+        </div>
+      )}
+      {settingsQuery.isLoading && !settingsQuery.isError && (
+        <div className="text-sm text-slate-500">Загрузка настроек…</div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-900">Политика начислений</h2>
@@ -329,14 +342,11 @@ export function SettingsPage() {
         </div>
 
         <div className="mt-3 overflow-hidden rounded-lg border border-slate-200">
-          {settingsQuery.isError || backupsQuery.isError ? (
+          {backupsQuery.isError ? (
             <div className="px-4 py-8 text-center text-sm text-red-600">
-              {errorText(
-                settingsQuery.error ?? backupsQuery.error,
-                'Не удалось загрузить данные.',
-              )}
+              {errorText(backupsQuery.error, 'Не удалось загрузить список копий.')}
             </div>
-          ) : settingsQuery.isLoading || backupsQuery.isLoading ? (
+          ) : backupsQuery.isLoading ? (
             <div className="px-4 py-8 text-center text-sm text-slate-500">Загрузка…</div>
           ) : backups.length === 0 ? (
             <div className="px-4 py-8 text-center">

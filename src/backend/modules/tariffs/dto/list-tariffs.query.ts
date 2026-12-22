@@ -27,6 +27,10 @@ export class ListTariffsQueryDto {
   @IsOptional()
   'filter[activeOn]'?: string;
 
+  /** Индивидуальные тарифы студента (ТЗ §9.2, карточка студента). */
+  @IsOptional()
+  'filter[studentId]'?: string;
+
   @IsOptional()
   filter?: Record<string, string>;
 

@@ -270,6 +270,12 @@ export class BackupsService implements OnModuleInit {
       const message = safeBackupError(error);
       this.logger.error(`Создание копии ${row.id} не удалось: ${message}`);
       try {
+        if (!finished) {
+          // Частичная папка без manifest — не копия; убираем ДО фиксации
+          // статуса, чтобы после FAILED папки гарантированно уже не было
+          // (раньше rm шёл после update — окно гонки для polling-клиентов).
+          await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+        }
         await this.prisma.backup.update({
           where: { id: row.id },
           data: {
@@ -278,10 +284,6 @@ export class BackupsService implements OnModuleInit {
             finishedAt: new Date(),
           },
         });
-        if (!finished) {
-          // частичная папка без manifest — не копия, убираем
-          await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        }
         await this.audit.log({
           userId: row.createdBy,
           action: 'BACKUP_CREATE',

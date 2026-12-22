@@ -10,7 +10,7 @@ export type FormValues = Record<string, string>;
 export interface FormFieldSpec {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'textarea' | 'select';
+  type?: 'text' | 'number' | 'textarea' | 'select' | 'password';
   options?: Array<{ value: string; label: string }>;
   hint?: string;
   /** Занимает две колонки. */
@@ -154,8 +154,15 @@ export function EntityFormDialog({
                     {field.hint && <span className="text-slate-400"> · {field.hint}</span>}
                   </span>
                   <input
-                    type={field.type === 'number' ? 'text' : 'text'}
+                    type={field.type === 'password' ? 'password' : 'text'}
                     inputMode={field.type === 'number' ? 'numeric' : undefined}
+                    autoComplete={
+                      field.type === 'password'
+                        ? 'new-password'
+                        : field.name === 'username'
+                          ? 'username'
+                          : undefined
+                    }
                     className={inputClass}
                     {...register(field.name)}
                   />
